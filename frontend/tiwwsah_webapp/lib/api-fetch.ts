@@ -35,7 +35,7 @@ export async function apiFetch(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-  if (response.status === 401 || response.status === 403) {
+  if (response.status === 401) {
     await signOutAndRedirect();
     throw new Error("Session expired");
   }

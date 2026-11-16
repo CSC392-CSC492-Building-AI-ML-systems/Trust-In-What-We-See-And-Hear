@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { formatCallDuration, useCallSession } from "@/components/call-session-provider";
 import { createClient } from "@/lib/supabase/client";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -8,15 +9,14 @@ import {
   Clock3,
   LibraryBig,
   LogOut,
-  Menu,
   Plus,
+  PhoneCall,
   Settings,
   ShieldCheck,
   UsersRound,
   X,
 } from "lucide-react";
 import { useState, useEffect } from "react";
-import { getValidAccessToken } from "@/lib/supabase/auth-session";
 import { apiFetch } from '../lib/api-fetch'
 
 const navigation = [
@@ -29,6 +29,7 @@ const navigation = [
 
 
 export function Sidebar() {
+  const { activeCall, elapsedSeconds } = useCallSession();
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -52,8 +53,8 @@ export function Sidebar() {
     }
 
   useEffect(() => {
-    //pull profilename
-    loadProfile();
+    const profileTimer = window.setTimeout(() => { void loadProfile(); }, 0);
+    return () => window.clearTimeout(profileTimer);
   }, []);
 
   async function handleSignOut() {
@@ -84,11 +85,12 @@ export function Sidebar() {
         <nav className="nav-list" aria-label="Main navigation">
           {navigation.map(({ href, label, icon: Icon }) => {
             const active = pathname === href || (href !== "/dashboard" && pathname.startsWith(`${href}/`));
+            const activeCallLink = href === "/simulations/new" && activeCall;
             return (
-              <Link key={href} href={href} className={`nav-link ${active ? "nav-link-active" : ""}`} onClick={() => setOpen(false)}>
-                <Icon aria-hidden="true" />
+              <Link key={href} href={href} className={`nav-link ${active ? "nav-link-active" : ""} ${activeCallLink ? "nav-link-call-active" : ""}`} onClick={() => setOpen(false)}>
+                {activeCallLink ? <PhoneCall aria-hidden="true" /> : <Icon aria-hidden="true" />}
                 <span className="sidebar-label">
-                  {label === "New Simulation" ? <>New<br className="desktop-label-break" /> Simulation</> : label}
+                  {activeCallLink ? <><strong>Active call</strong><time>{formatCallDuration(elapsedSeconds)}</time></> : label === "New Simulation" ? <>New<br className="desktop-label-break" /> Simulation</> : label}
                 </span>
               </Link>
             );
