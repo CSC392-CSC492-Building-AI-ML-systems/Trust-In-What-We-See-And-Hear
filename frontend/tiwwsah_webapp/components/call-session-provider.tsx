@@ -3,6 +3,8 @@
 import { createContext, ReactNode, useContext, useEffect, useMemo, useState } from "react";
 
 export type ActiveCall = {
+  id: string;
+  wsUrl: string;
   startedAt: number;
   callerName: string;
   callerInitials: string;

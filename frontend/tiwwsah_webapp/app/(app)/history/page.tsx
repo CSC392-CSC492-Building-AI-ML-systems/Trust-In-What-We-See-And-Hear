@@ -1,7 +1,6 @@
-import { PagePlaceholder } from "@/components/page-placeholder";
-import { Clock3 } from "lucide-react";
+import { CallHistory } from "@/components/call-history";
 
 export default function HistoryPage() {
-  return <PagePlaceholder title="History" description="Review completed practice sessions and private feedback." icon={Clock3} />;
+  return <CallHistory />;
 }
 

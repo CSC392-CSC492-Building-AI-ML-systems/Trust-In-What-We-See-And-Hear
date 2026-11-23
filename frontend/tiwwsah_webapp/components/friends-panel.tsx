@@ -327,9 +327,9 @@ export function FriendsPanel() {
           ) : activeTab === "friends" ? (
             friends.length ? <div className="friends-rows">{friends.map((friend) => {
               const consentRequest = consentByFriendId.get(friend.user_id);
-              return <article className={`friend-row friend-row-with-consent-slot ${consentRequest ? "friend-row-consent" : ""}`} key={friend.user_id}>
-                <div className="friend-consent-slot">
-                  {consentRequest && <div className="friend-consent-popover" data-consent-popover>
+              return <article className={`friend-row ${consentRequest ? "friend-row-with-consent-slot friend-row-consent" : ""}`} key={friend.user_id}>
+                {consentRequest && <div className="friend-consent-slot">
+                  <div className="friend-consent-popover" data-consent-popover>
                     <button className="consent-request-trigger" type="button" title="Review consent request" aria-label={`Review consent request from ${displayName(friend)}`} aria-expanded={openConsentId === consentRequest.id} onClick={() => setOpenConsentId((current) => current === consentRequest.id ? null : consentRequest.id)}>
                       <BellRing aria-hidden="true" />
                     </button>
@@ -344,8 +344,8 @@ export function FriendsPanel() {
                         <button className="friend-secondary-action" type="button" onClick={() => void respondToConsent(consentRequest, "decline")} disabled={busyAction !== ""}><X aria-hidden="true" />{busyAction === `decline-consent:${consentRequest.id}` ? "Declining…" : "Decline"}</button>
                       </div>
                     </div>}
-                  </div>}
-                </div>
+                  </div>
+                </div>}
                 <div className="friend-avatar">{initials(friend)}</div>
                 <UserIdentity user={friend} detail={`Friends since ${formatDate(friend.friends_since)}`} />
                 <div className="friend-row-controls">

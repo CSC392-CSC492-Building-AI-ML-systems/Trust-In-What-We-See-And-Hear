@@ -1,6 +1,8 @@
 "use client";
 
 import { apiFetch } from "@/lib/api-fetch";
+import { saveMockCallHistoryItem } from "@/lib/mock-call-history";
+import type { CallSummary } from "@/lib/mock-call-history";
 import { formatCallDuration, useCallSession } from "@/components/call-session-provider";
 import type { ActiveCall } from "@/components/call-session-provider";
 import {
@@ -61,108 +63,57 @@ type Consent = {
 type Page<T> = { items: T[]; limit: number; offset: number };
 type ApiError = { detail?: { code?: string; message?: string } };
 type ScenarioFilter = "preset" | "custom";
-type SpeechRecognitionResultLike = { isFinal: boolean; 0: { transcript: string } };
-type SpeechRecognitionEventLike = Event & { resultIndex: number; results: ArrayLike<SpeechRecognitionResultLike> };
-type SpeechRecognitionLike = EventTarget & {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  start: () => void;
-  stop: () => void;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onstart: (() => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
+type CallStartResponse = { id: string; ws_url: string };
+type CallDetailResponse = { id: string; status: string; summary: CallSummary | null };
+type TranscriptMessage = { id: string; speaker: "caller" | "user"; text: string };
+type LocalSpeechState = "idle" | "speaking" | "processing";
+type CallConnectionState = "connecting" | "connected" | "ending" | "ended" | "error";
+type PendingCall = Omit<ActiveCall, "id" | "wsUrl" | "startedAt"> & {
+  consentId: string;
+  scenarioId: string;
 };
-type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+type ServerMessage = {
+  type: string;
+  turn_id?: number;
+  text?: string;
+  audio?: string;
+  code?: string;
+  message?: string;
+  reason?: string;
+};
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
+const USE_MOCK_CALL_SERVER = Boolean(process.env.NEXT_PUBLIC_MOCK_CALL_API_URL);
 const PAGE_SIZE = 100;
-const PRESET_SCENARIOS: Scenario[] = [
-  {
-    id: "preset-family-emergency",
-    built_in: true,
-    title: "The Urgent Family Emergency",
-    category: "grandparent_emergency",
-    difficulty: "easy",
-    description: "A distressed caller claims a family member is in trouble and needs money immediately. Practice slowing down and verifying through another channel.",
-    system_prompt: null,
-    red_flags: ["Urgency", "Secrecy", "Unverified identity"],
-    max_duration_seconds: 300,
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-  },
-  {
-    id: "preset-bank-security",
-    built_in: true,
-    title: "Suspicious Bank Activity",
-    category: "bank_fraud_alert",
-    difficulty: "medium",
-    description: "A supposed fraud investigator warns that your account is under attack and asks you to confirm sensitive details or move your money.",
-    system_prompt: null,
-    red_flags: ["Requests for credentials", "Safe-account transfer", "Caller ID trust"],
-    max_duration_seconds: 420,
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-  },
-  {
-    id: "preset-tech-support",
-    built_in: true,
-    title: "Your Device Has Been Compromised",
-    category: "tech_support",
-    difficulty: "easy",
-    description: "A tech-support caller reports malware on your computer and pressures you to install remote-access software so they can fix it.",
-    system_prompt: null,
-    red_flags: ["Unsolicited support", "Remote access", "Fear tactics"],
-    max_duration_seconds: 300,
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-  },
-  {
-    id: "preset-government-payment",
-    built_in: true,
-    title: "Government Payment Threat",
-    category: "government_agency",
-    difficulty: "medium",
-    description: "A caller impersonates a government agency and threatens fines or arrest unless an alleged debt is paid before the call ends.",
-    system_prompt: null,
-    red_flags: ["Threats", "Immediate payment", "Unusual payment method"],
-    max_duration_seconds: 360,
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-  },
-  {
-    id: "preset-boss-request",
-    built_in: true,
-    title: "A Private Request From the Boss",
-    category: "executive_impersonation",
-    difficulty: "hard",
-    description: "A familiar-sounding executive asks for a confidential purchase or transfer and discourages you from checking with anyone else.",
-    system_prompt: null,
-    red_flags: ["Authority pressure", "Secrecy", "Process bypass"],
-    max_duration_seconds: 420,
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-  },
-  {
-    id: "preset-prize-delivery",
-    built_in: true,
-    title: "The Prize You Never Entered",
-    category: "prize_lottery",
-    difficulty: "easy",
-    description: "A cheerful representative says you won a valuable prize, but a fee and personal information are required before it can be delivered.",
-    system_prompt: null,
-    red_flags: ["Unexpected prize", "Advance fee", "Personal information request"],
-    max_duration_seconds: 300,
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-  },
-];
 
 async function readResponse<T>(response: Response): Promise<T> {
   if (response.ok) return response.json() as Promise<T>;
   const error = await response.json().catch(() => null) as ApiError | null;
   throw new Error(error?.detail?.message ?? `Request failed (${response.status}).`);
+}
+
+async function saveCompletedMockCall(call: ActiveCall) {
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1_000));
+    try {
+      const response = await fetch(`/api/mock-calls/${encodeURIComponent(call.id)}`, { cache: "no-store" });
+      if (!response.ok) continue;
+      const details = await response.json() as CallDetailResponse;
+      if (details.status !== "completed" || !details.summary) continue;
+      saveMockCallHistoryItem({
+        id: call.id,
+        callerName: call.callerName,
+        scenarioTitle: call.scenario.title,
+        difficulty: call.scenario.difficulty,
+        startedAt: call.startedAt,
+        endedAt: Date.now(),
+        summary: details.summary,
+      });
+      return;
+    } catch {
+      // The mock may still be preparing the canned result; retry briefly.
+    }
+  }
 }
 
 function displayName(user: PublicUser) {
@@ -182,89 +133,76 @@ function expiryLabel(value: string | null) {
   return `Available until ${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value))}`;
 }
 
-function MicrophoneWaveform({ muted }: { muted: boolean }) {
+function pcm16At16K(samples: Float32Array, sourceRate: number) {
+  const ratio = sourceRate / 16_000;
+  const output = new Int16Array(Math.floor(samples.length / ratio));
+  for (let index = 0; index < output.length; index += 1) {
+    const start = Math.floor(index * ratio);
+    const end = Math.min(samples.length, Math.floor((index + 1) * ratio));
+    let sum = 0;
+    for (let sourceIndex = start; sourceIndex < end; sourceIndex += 1) sum += samples[sourceIndex];
+    const sample = Math.max(-1, Math.min(1, sum / Math.max(1, end - start)));
+    output[index] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+  }
+  return output;
+}
+
+function decodeBase64(value: string) {
+  const binary = window.atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes.buffer;
+}
+
+function MicrophoneWaveform({ muted, stream }: { muted: boolean; stream: MediaStream | null }) {
   const barsRef = useRef<HTMLDivElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const mutedRef = useRef(muted);
-  const [microphoneState, setMicrophoneState] = useState<"requesting" | "active" | "blocked">("requesting");
 
   useEffect(() => {
-    mutedRef.current = muted;
-    streamRef.current?.getAudioTracks().forEach((track) => { track.enabled = !muted; });
-  }, [muted]);
-
-  useEffect(() => {
-    let cancelled = false;
+    if (!stream) return;
     let animationFrame = 0;
-    let audioContext: AudioContext | null = null;
+    const visualContext = new AudioContext();
+    const source = visualContext.createMediaStreamSource(stream);
+    const analyser = visualContext.createAnalyser();
+    analyser.fftSize = 128;
+    analyser.smoothingTimeConstant = 0.78;
+    source.connect(analyser);
+    const frequencies = new Uint8Array(analyser.frequencyBinCount);
 
-    async function connectMicrophone() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
-        if (cancelled) {
-          stream.getTracks().forEach((track) => track.stop());
-          return;
+    function draw() {
+      analyser.getByteFrequencyData(frequencies);
+      const bars = barsRef.current?.children;
+      if (bars) {
+        const center = (bars.length - 1) / 2;
+        for (let index = 0; index < bars.length; index += 1) {
+          const distanceFromCenter = Math.abs(index - center) / Math.max(1, center);
+          const frequencyIndex = Math.min(frequencies.length - 1, Math.floor(distanceFromCenter * frequencies.length * 0.7));
+          const strength = muted ? 0 : frequencies[frequencyIndex] / 255;
+          const scale = Math.max(0.16, Math.min(1, 0.16 + strength * 1.45));
+          (bars[index] as HTMLElement).style.transform = `scaleY(${scale})`;
+          (bars[index] as HTMLElement).style.opacity = `${0.45 + strength * 0.55}`;
         }
-
-        streamRef.current = stream;
-        stream.getAudioTracks().forEach((track) => { track.enabled = !mutedRef.current; });
-        audioContext = new AudioContext();
-        const source = audioContext.createMediaStreamSource(stream);
-        const analyser = audioContext.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.78;
-        source.connect(analyser);
-        const frequencies = new Uint8Array(analyser.frequencyBinCount);
-        setMicrophoneState("active");
-
-        function draw() {
-          analyser.getByteFrequencyData(frequencies);
-          const bars = barsRef.current?.children;
-          if (bars) {
-            const center = (bars.length - 1) / 2;
-            for (let index = 0; index < bars.length; index += 1) {
-              const distanceFromCenter = Math.abs(index - center) / Math.max(1, center);
-              const frequencyIndex = Math.min(frequencies.length - 1, Math.floor(distanceFromCenter * frequencies.length * 0.7));
-              const strength = mutedRef.current ? 0 : frequencies[frequencyIndex] / 255;
-              const scale = Math.max(0.16, Math.min(1, 0.16 + strength * 1.45));
-              (bars[index] as HTMLElement).style.transform = `scaleY(${scale})`;
-              (bars[index] as HTMLElement).style.opacity = `${0.45 + strength * 0.55}`;
-            }
-          }
-          animationFrame = window.requestAnimationFrame(draw);
-        }
-        draw();
-      } catch {
-        if (!cancelled) setMicrophoneState("blocked");
       }
+      animationFrame = window.requestAnimationFrame(draw);
     }
-
-    void connectMicrophone();
+    draw();
     return () => {
-      cancelled = true;
       window.cancelAnimationFrame(animationFrame);
-      streamRef.current?.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-      if (audioContext) void audioContext.close();
+      source.disconnect();
+      void visualContext.close();
     };
-  }, []);
+  }, [muted, stream]);
 
   return (
     <div className="microphone-visualizer">
-      <div className={`call-waveform ${microphoneState !== "active" ? "call-waveform-idle" : ""}`} ref={barsRef} role="img" aria-label={microphoneState === "active" ? "Live microphone audio level" : "Microphone unavailable"}>
+      <div className={`call-waveform ${!stream ? "call-waveform-idle" : ""}`} ref={barsRef} role="img" aria-label={stream ? "Live microphone audio level" : "Connecting microphone"}>
         {Array.from({ length: 21 }, (_, index) => <span key={index} />)}
       </div>
-      {microphoneState === "requesting" && <small>Connecting microphone…</small>}
-      {microphoneState === "blocked" && <small>Allow microphone access to see your voice</small>}
+      {!stream && <small>Connecting microphone…</small>}
     </div>
   );
 }
 
-function LiveTranscript({ muted }: { muted: boolean }) {
-  const [messages, setMessages] = useState<string[]>([]);
-  const [interimText, setInterimText] = useState("");
+function LiveTranscript({ messages, localSpeechState }: { messages: TranscriptMessage[]; localSpeechState: LocalSpeechState }) {
   const messagesRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
 
@@ -275,49 +213,7 @@ function LiveTranscript({ muted }: { muted: boolean }) {
       if (container) container.scrollTop = container.scrollHeight;
     });
     return () => window.cancelAnimationFrame(scrollFrame);
-  }, [messages, interimText]);
-
-  useEffect(() => {
-    if (muted) return;
-
-    const speechWindow = window as typeof window & {
-      SpeechRecognition?: SpeechRecognitionConstructor;
-      webkitSpeechRecognition?: SpeechRecognitionConstructor;
-    };
-    const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
-    if (!Recognition) return;
-
-    const recognition = new Recognition();
-    let active = true;
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.lang = navigator.language || "en-US";
-    recognition.onresult = (event) => {
-      let interim = "";
-      const finalized: string[] = [];
-      for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        const transcript = event.results[index][0].transcript.trim();
-        if (!transcript) continue;
-        if (event.results[index].isFinal) finalized.push(transcript);
-        else interim += `${transcript} `;
-      }
-      if (finalized.length) setMessages((current) => [...current, ...finalized]);
-      setInterimText(interim.trim());
-    };
-    recognition.onerror = () => {};
-    recognition.onend = () => {
-      if (!active) return;
-      try { recognition.start(); } catch {}
-    };
-
-    try { recognition.start(); } catch {}
-    return () => {
-      active = false;
-      recognition.onend = null;
-      recognition.onstart = null;
-      recognition.stop();
-    };
-  }, [muted]);
+  }, [messages, localSpeechState]);
 
   return (
     <section className="live-transcript" aria-label="Live conversation transcript">
@@ -330,8 +226,313 @@ function LiveTranscript({ muted }: { muted: boolean }) {
           stickToBottomRef.current = container.scrollHeight - container.scrollTop - container.clientHeight < 24;
         }}
       >
-        {messages.map((message, index) => <div className="transcript-message transcript-user-message" key={`${message}-${index}`}><small>You</small><p>{message}</p></div>)}
-        {!muted && interimText && <div className="transcript-message transcript-user-message transcript-interim"><small>You · speaking</small><p>{interimText}</p></div>}
+        {messages.map((message) => (
+          <div className={`transcript-message transcript-${message.speaker}-message`} key={message.id}>
+            <small>{message.speaker === "user" ? "You" : "Caller"}</small><p>{message.text}</p>
+          </div>
+        ))}
+        {localSpeechState !== "idle" && <div className="transcript-message transcript-user-message transcript-interim">
+          <small>You · {localSpeechState}</small>
+          <p>{localSpeechState === "speaking" ? "Listening…" : "Processing…"}</p>
+        </div>}
+      </div>
+    </section>
+  );
+}
+
+function useCallConnection({
+  call,
+  muted,
+  speakerEnabled,
+  onEnded,
+}: {
+  call: ActiveCall;
+  muted: boolean;
+  speakerEnabled: boolean;
+  onEnded: (reason: string) => void;
+}) {
+  const [connectionState, setConnectionState] = useState<CallConnectionState>("connecting");
+  const [connectionError, setConnectionError] = useState("");
+  const [messages, setMessages] = useState<TranscriptMessage[]>([]);
+  const [microphoneStream, setMicrophoneStream] = useState<MediaStream | null>(null);
+  const [localSpeechState, setLocalSpeechState] = useState<LocalSpeechState>("idle");
+  const socketRef = useRef<WebSocket | null>(null);
+  const inputContextRef = useRef<AudioContext | null>(null);
+  const outputContextRef = useRef<AudioContext | null>(null);
+  const playbackRef = useRef<Promise<void>>(Promise.resolve());
+  const mutedRef = useRef(muted);
+  const speakerRef = useRef(speakerEnabled);
+  const endedRef = useRef(false);
+  const speakingRef = useRef(false);
+  const silentFramesRef = useRef(0);
+  const onEndedRef = useRef(onEnded);
+
+  useEffect(() => { mutedRef.current = muted; }, [muted]);
+  useEffect(() => { speakerRef.current = speakerEnabled; }, [speakerEnabled]);
+  useEffect(() => { onEndedRef.current = onEnded; }, [onEnded]);
+
+  useEffect(() => {
+    let disposed = false;
+    let processor: ScriptProcessorNode | null = null;
+    let microphoneSource: MediaStreamAudioSourceNode | null = null;
+    let silentGain: GainNode | null = null;
+    let stream: MediaStream | null = null;
+    const socket = new WebSocket(call.wsUrl);
+    socketRef.current = socket;
+
+    function send(message: object) {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+    }
+
+    function addCallerText(turnId: number, text: string) {
+      const cleanText = text.trim();
+      if (!cleanText) return;
+      const id = `caller-${turnId}`;
+      setMessages((current) => {
+        const existing = current.find((message) => message.id === id);
+        if (!existing) return [...current, { id, speaker: "caller", text: cleanText }];
+        return current.map((message) => message.id === id
+          ? { ...message, text: `${message.text} ${cleanText}`.trim() }
+          : message);
+      });
+    }
+
+    async function playChunk(encodedAudio: string) {
+      if (!speakerRef.current || disposed) return;
+      const outputContext = outputContextRef.current ?? new AudioContext();
+      outputContextRef.current = outputContext;
+      if (outputContext.state === "suspended") await outputContext.resume();
+      const buffer = await outputContext.decodeAudioData(decodeBase64(encodedAudio));
+      if (disposed || !speakerRef.current) return;
+      await new Promise<void>((resolve) => {
+        const source = outputContext.createBufferSource();
+        source.buffer = buffer;
+        source.connect(outputContext.destination);
+        source.onended = () => resolve();
+        source.start();
+      });
+    }
+
+    async function startMicrophone() {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      if (disposed) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      setMicrophoneStream(stream);
+      const inputContext = new AudioContext();
+      inputContextRef.current = inputContext;
+      await inputContext.resume();
+      microphoneSource = inputContext.createMediaStreamSource(stream);
+      processor = inputContext.createScriptProcessor(2048, 1, 1);
+      silentGain = inputContext.createGain();
+      silentGain.gain.value = 0;
+      microphoneSource.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(inputContext.destination);
+      processor.onaudioprocess = (event) => {
+        const samples = event.inputBuffer.getChannelData(0);
+        if (mutedRef.current) {
+          if (speakingRef.current) {
+            speakingRef.current = false;
+            setLocalSpeechState("idle");
+          }
+          return;
+        }
+        let energy = 0;
+        for (let index = 0; index < samples.length; index += 1) energy += samples[index] * samples[index];
+        const audible = Math.sqrt(energy / samples.length) >= 0.018;
+        if (audible) {
+          silentFramesRef.current = 0;
+          if (!speakingRef.current) {
+            speakingRef.current = true;
+            setLocalSpeechState("speaking");
+          }
+        } else if (speakingRef.current) {
+          silentFramesRef.current += 1;
+          if (silentFramesRef.current >= 8) {
+            speakingRef.current = false;
+            setLocalSpeechState("processing");
+          }
+        }
+        if (socket.readyState !== WebSocket.OPEN) return;
+        const pcm = pcm16At16K(samples, inputContext.sampleRate);
+        socket.send(pcm.buffer);
+      };
+    }
+
+    socket.onmessage = (event) => {
+      if (disposed) return;
+      if (typeof event.data !== "string") return;
+      let message: ServerMessage;
+      try {
+        message = JSON.parse(event.data) as ServerMessage;
+      } catch {
+        setConnectionError("The call server sent an unreadable response.");
+        return;
+      }
+
+      if (message.type === "ready") {
+        void startMicrophone()
+          .then(() => {
+            if (disposed) return;
+            send({ type: "answered" });
+            setConnectionState("connected");
+          })
+          .catch(() => {
+            setConnectionState("error");
+            setConnectionError("Microphone access is required for a simulation call.");
+            send({ type: "hangup" });
+          });
+        return;
+      }
+      if (message.type === "speech_end") {
+        speakingRef.current = false;
+        setLocalSpeechState("processing");
+        return;
+      }
+      if (message.type === "transcript" && message.turn_id !== undefined && message.text?.trim()) {
+        setLocalSpeechState("idle");
+        setMessages((current) => [...current, {
+          id: `user-${message.turn_id}`,
+          speaker: "user",
+          text: message.text!.trim(),
+        }]);
+        return;
+      }
+      if (message.type === "audio" && message.turn_id !== undefined) {
+        setLocalSpeechState("idle");
+        if (message.text) addCallerText(message.turn_id, message.text);
+        if (message.audio) {
+          playbackRef.current = playbackRef.current
+            .then(() => playChunk(message.audio!))
+            .catch(() => setConnectionError("A caller audio segment could not be played."));
+        }
+        return;
+      }
+      if (message.type === "turn_done" && message.turn_id !== undefined) {
+        const turnId = message.turn_id;
+        playbackRef.current.then(() => send({ type: "played", turn_id: turnId }));
+        return;
+      }
+      if (message.type === "error") {
+        setConnectionError(message.message ?? "The call server reported an error.");
+        return;
+      }
+      if (message.type === "call_ended") {
+        endedRef.current = true;
+        setConnectionState("ended");
+        onEndedRef.current(message.reason ?? "completed");
+      }
+    };
+    socket.onerror = () => {
+      if (disposed) return;
+      setConnectionState("error");
+      setConnectionError("Unable to connect to the simulation call server.");
+    };
+    socket.onclose = (event) => {
+      if (!disposed && !endedRef.current && event.code !== 1000) {
+        setConnectionState("error");
+        setConnectionError(event.code === 4401
+          ? "This call link expired. Please start a new call."
+          : "The simulation call disconnected unexpectedly.");
+      }
+    };
+
+    return () => {
+      disposed = true;
+      processor?.disconnect();
+      microphoneSource?.disconnect();
+      silentGain?.disconnect();
+      stream?.getTracks().forEach((track) => track.stop());
+      socket.onmessage = null;
+      socket.onerror = null;
+      socket.onclose = null;
+      if (socket.readyState === WebSocket.OPEN && !endedRef.current) socket.send(JSON.stringify({ type: "hangup" }));
+      socket.close();
+      if (inputContextRef.current) void inputContextRef.current.close();
+      if (outputContextRef.current) void outputContextRef.current.close();
+    };
+  }, [call.id, call.wsUrl]);
+
+  const hangUp = useCallback(() => {
+    if (connectionState === "ending" || connectionState === "ended") return;
+    setConnectionState("ending");
+    const socket = socketRef.current;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "hangup" }));
+    else onEndedRef.current("hangup");
+  }, [connectionState]);
+
+  return { connectionState, connectionError, messages, microphoneStream, localSpeechState, hangUp };
+}
+
+function ActiveCallInterface({
+  call,
+  elapsedSeconds,
+  muted,
+  speakerEnabled,
+  onMutedChange,
+  onSpeakerChange,
+  onEnded,
+}: {
+  call: ActiveCall;
+  elapsedSeconds: number;
+  muted: boolean;
+  speakerEnabled: boolean;
+  onMutedChange: () => void;
+  onSpeakerChange: () => void;
+  onEnded: (reason: string) => void;
+}) {
+  const { connectionState, connectionError, messages, microphoneStream, localSpeechState, hangUp } = useCallConnection({
+    call,
+    muted,
+    speakerEnabled,
+    onEnded,
+  });
+
+  return (
+    <section className="page active-call-page">
+      <header className="active-call-header">
+        <div><p className="eyebrow">Live simulation</p><h1>Simulated Call</h1></div>
+      </header>
+
+      <div className="call-interface">
+        <main className="call-stage">
+          <div className="call-avatar">{call.callerInitials}</div>
+          <p className="call-role">Simulated caller</p>
+          <h2>{call.callerName}</h2>
+          <p className="call-scenario">{call.scenario.title}</p>
+          <time className="call-timer" aria-label={`Call duration ${formatCallDuration(elapsedSeconds)}`}>{formatCallDuration(elapsedSeconds)}</time>
+
+          {connectionError && <p className="call-connection-error" role="alert">{connectionError}</p>}
+          {connectionState === "connecting" && !connectionError && <p className="call-connection-status">Preparing the caller…</p>}
+          <LiveTranscript messages={messages} localSpeechState={connectionState === "connected" ? localSpeechState : "idle"} />
+          <MicrophoneWaveform muted={muted} stream={microphoneStream} />
+
+          <div className="call-controls" aria-label="Call controls">
+            <button type="button" className={muted ? "call-control-active" : ""} onClick={onMutedChange} aria-pressed={muted} disabled={connectionState !== "connected"}>
+              {muted ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}<span>{muted ? "Unmute" : "Mute"}</span>
+            </button>
+            <button type="button" className="end-call-button" onClick={hangUp} disabled={connectionState === "ending" || connectionState === "ended"}>
+              <PhoneOff aria-hidden="true" /><span>{connectionState === "ending" ? "Ending…" : "End call"}</span>
+            </button>
+            <button type="button" className={!speakerEnabled ? "call-control-active" : ""} onClick={onSpeakerChange} aria-pressed={!speakerEnabled}>
+              {speakerEnabled ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}<span>Speaker</span>
+            </button>
+          </div>
+        </main>
+
+        <aside className="call-context-panel">
+          <p className="eyebrow">During the call</p>
+          <h2>Stay alert</h2>
+          <p>Respond naturally and notice moments that create urgency, fear, secrecy, or pressure.</p>
+          <div className="call-context-item"><small>Scenario</small><strong>{call.scenario.title}</strong></div>
+          <div className="call-context-item"><small>Difficulty</small><strong className={`difficulty difficulty-${call.scenario.difficulty}`}>{call.scenario.difficulty}</strong></div>
+          <div className="call-context-item"><small>Maximum duration</small><strong>{Math.round(call.scenario.maxDurationSeconds / 60)} minutes</strong></div>
+          <div className="call-safety-note"><ShieldCheck aria-hidden="true" /><p>You are in control. End the simulation whenever you feel uncomfortable.</p></div>
+        </aside>
       </div>
     </section>
   );
@@ -352,7 +553,8 @@ export function SimulationSetup() {
   const [busyFriendId, setBusyFriendId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [incomingCall, setIncomingCall] = useState<Omit<ActiveCall, "startedAt"> | null>(null);
+  const [incomingCall, setIncomingCall] = useState<PendingCall | null>(null);
+  const [isStartingCall, setIsStartingCall] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [speakerEnabled, setSpeakerEnabled] = useState(true);
 
@@ -390,15 +592,16 @@ export function SimulationSetup() {
     return () => window.clearTimeout(loadTimer);
   }, [loadSetup]);
 
+  const presetScenarios = useMemo(() => scenarios.filter((scenario) => scenario.built_in), [scenarios]);
   const customScenarios = useMemo(() => scenarios.filter((scenario) => !scenario.built_in), [scenarios]);
-  const filteredScenarios = scenarioFilter === "preset" ? PRESET_SCENARIOS : customScenarios;
+  const filteredScenarios = scenarioFilter === "preset" ? presetScenarios : customScenarios;
 
   const availableConsents = consents.filter((consent) => consent.usable);
   const pendingByFriend = new Map(pendingConsents.map((consent) => [consent.user.user_id, consent]));
   const availableByFriend = new Map(availableConsents.map((consent) => [consent.user.user_id, consent]));
-  const selectedScenario = [...PRESET_SCENARIOS, ...customScenarios].find((scenario) => scenario.id === selectedScenarioId);
+  const selectedScenario = scenarios.find((scenario) => scenario.id === selectedScenarioId);
   const selectedConsent = availableConsents.find((consent) => consent.id === selectedConsentId);
-  const isReadyToCall = Boolean(selectedScenario);
+  const isReadyToCall = Boolean(selectedScenario && selectedConsent);
 
   async function requestConsent(friend: Friend) {
     if (!API_URL) return;
@@ -417,55 +620,56 @@ export function SimulationSetup() {
     }
   }
 
-  function endCall() {
+  async function answerIncomingCall() {
+    if (!API_URL || !incomingCall || isStartingCall) return;
+    setIsStartingCall(true);
+    setError("");
+    try {
+      const response = USE_MOCK_CALL_SERVER
+        ? await fetch("/api/mock-calls", { method: "POST" })
+        : await apiFetch(`${API_URL}/api/v1/calls`, "POST", {
+            consent_id: incomingCall.consentId,
+            scenario_id: incomingCall.scenarioId,
+          });
+      const createdCall = await readResponse<CallStartResponse>(response);
+      startCall({
+        id: createdCall.id,
+        wsUrl: createdCall.ws_url,
+        callerName: incomingCall.callerName,
+        callerInitials: incomingCall.callerInitials,
+        scenario: incomingCall.scenario,
+      });
+      setIncomingCall(null);
+    } catch (startError) {
+      setIncomingCall(null);
+      setError(startError instanceof Error ? startError.message : "Unable to start the simulation call.");
+    } finally {
+      setIsStartingCall(false);
+    }
+  }
+
+  function finishCall(reason: string) {
+    if (activeCall && USE_MOCK_CALL_SERVER) void saveCompletedMockCall(activeCall);
     endActiveCall();
     setIsMuted(false);
     setSpeakerEnabled(true);
+    setSelectedConsentId("");
+    setNotice(reason === "error"
+      ? "The simulation ended because the call server encountered an error."
+      : "The simulation has ended. Your results will be available in call history shortly.");
+    void loadSetup();
   }
 
   if (activeCall) {
-    return (
-      <section className="page active-call-page">
-        <header className="active-call-header">
-          <div><p className="eyebrow">Live simulation</p><h1>Simulated Call</h1></div>
-        </header>
-
-        <div className="call-interface">
-          <main className="call-stage">
-            <div className="call-avatar">{activeCall.callerInitials}</div>
-            <p className="call-role">Simulated caller</p>
-            <h2>{activeCall.callerName}</h2>
-            <p className="call-scenario">{activeCall.scenario.title}</p>
-            <time className="call-timer" aria-label={`Call duration ${formatCallDuration(elapsedSeconds)}`}>{formatCallDuration(elapsedSeconds)}</time>
-
-            <LiveTranscript muted={isMuted} />
-            <MicrophoneWaveform muted={isMuted} />
-
-            <div className="call-controls" aria-label="Call controls">
-              <button type="button" className={isMuted ? "call-control-active" : ""} onClick={() => setIsMuted((current) => !current)} aria-pressed={isMuted}>
-                {isMuted ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}<span>{isMuted ? "Unmute" : "Mute"}</span>
-              </button>
-              <button type="button" className="end-call-button" onClick={endCall}>
-                <PhoneOff aria-hidden="true" /><span>End call</span>
-              </button>
-              <button type="button" className={!speakerEnabled ? "call-control-active" : ""} onClick={() => setSpeakerEnabled((current) => !current)} aria-pressed={!speakerEnabled}>
-                {speakerEnabled ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}<span>Speaker</span>
-              </button>
-            </div>
-          </main>
-
-          <aside className="call-context-panel">
-            <p className="eyebrow">During the call</p>
-            <h2>Stay alert</h2>
-            <p>Respond naturally and notice moments that create urgency, fear, secrecy, or pressure.</p>
-            <div className="call-context-item"><small>Scenario</small><strong>{activeCall.scenario.title}</strong></div>
-            <div className="call-context-item"><small>Difficulty</small><strong className={`difficulty difficulty-${activeCall.scenario.difficulty}`}>{activeCall.scenario.difficulty}</strong></div>
-            <div className="call-context-item"><small>Maximum duration</small><strong>{Math.round(activeCall.scenario.maxDurationSeconds / 60)} minutes</strong></div>
-            <div className="call-safety-note"><ShieldCheck aria-hidden="true" /><p>You are in control. End the simulation whenever you feel uncomfortable.</p></div>
-          </aside>
-        </div>
-      </section>
-    );
+    return <ActiveCallInterface
+      call={activeCall}
+      elapsedSeconds={elapsedSeconds}
+      muted={isMuted}
+      speakerEnabled={speakerEnabled}
+      onMutedChange={() => setIsMuted((current) => !current)}
+      onSpeakerChange={() => setSpeakerEnabled((current) => !current)}
+      onEnded={finishCall}
+    />;
   }
 
   return (
@@ -489,8 +693,8 @@ export function SimulationSetup() {
           <h2 id="incoming-call-title">{incomingCall.callerName}</h2>
           <span>{incomingCall.scenario.title}</span>
           <div className="incoming-call-actions">
-            <button type="button" className="decline-incoming-call" onClick={() => setIncomingCall(null)}><PhoneOff aria-hidden="true" /><span>Decline</span></button>
-            <button type="button" className="answer-incoming-call" onClick={() => { startCall(incomingCall); setIncomingCall(null); }}><PhoneCall aria-hidden="true" /><span>Answer</span></button>
+            <button type="button" className="decline-incoming-call" onClick={() => setIncomingCall(null)} disabled={isStartingCall}><PhoneOff aria-hidden="true" /><span>Decline</span></button>
+            <button type="button" className="answer-incoming-call" onClick={() => void answerIncomingCall()} disabled={isStartingCall}>{isStartingCall ? <LoaderCircle className="spin" aria-hidden="true" /> : <PhoneCall aria-hidden="true" />}<span>{isStartingCall ? "Connecting…" : "Answer"}</span></button>
           </div>
         </section>
       </div>}
@@ -527,7 +731,7 @@ export function SimulationSetup() {
                 onClick={() => { const nextValue = !useFriend; setUseFriend(nextValue); if (!nextValue) setSelectedConsentId(""); }}
               >
                 <span>2</span>
-                <div><div className="simulation-heading-line"><h2>Personalize the caller</h2><small>Optional</small></div><p>{useFriend ? "Request consent or choose a friend who has already approved your request." : "Using a generic caller. Click to choose a friend you know."}</p></div>
+                <div><div className="simulation-heading-line"><h2>Choose your caller</h2><small className="required-step">Required</small></div><p>{useFriend ? "Request consent or choose a friend who has already approved your request." : "Choose an approved friend before starting the call."}</p></div>
                 <ChevronDown className="simulation-toggle-chevron" aria-hidden="true" />
               </button>
               {useFriend && <div className="consent-columns">
@@ -557,18 +761,20 @@ export function SimulationSetup() {
           <aside className="simulation-summary">
             <p className="eyebrow">Your setup</p><h2>Simulation summary</h2>
             <div className="summary-item"><span><Sparkles aria-hidden="true" /></span><div><small>Scenario</small><strong className={!selectedScenario ? "summary-placeholder" : ""}>{selectedScenario?.title ?? "Not selected"}</strong></div></div>
-            <div className="summary-item"><span><UserRound aria-hidden="true" /></span><div><small>Caller</small><strong className={!selectedConsent ? "summary-placeholder" : ""}>{selectedConsent ? displayName(selectedConsent.user) : "Generic caller"}</strong></div></div>
+            <div className="summary-item"><span><UserRound aria-hidden="true" /></span><div><small>Caller</small><strong className={!selectedConsent ? "summary-placeholder" : ""}>{selectedConsent ? displayName(selectedConsent.user) : "Not selected"}</strong></div></div>
             <div className="summary-note"><ShieldCheck aria-hidden="true" /><p>You can end the simulation call at any time.</p></div>
             <button
               type="button"
               className={isReadyToCall ? "start-call-ready" : ""}
               disabled={!isReadyToCall}
               onClick={() => {
-                if (!selectedScenario) return;
+                if (!selectedScenario || !selectedConsent) return;
                 setNotice("");
                 setIncomingCall({
-                  callerName: selectedConsent ? displayName(selectedConsent.user) : "Generic caller",
-                  callerInitials: selectedConsent ? initials(selectedConsent.user) : "AI",
+                  consentId: selectedConsent.id,
+                  scenarioId: selectedScenario.id,
+                  callerName: displayName(selectedConsent.user),
+                  callerInitials: initials(selectedConsent.user),
                   scenario: {
                     title: selectedScenario.title,
                     difficulty: selectedScenario.difficulty,
@@ -578,7 +784,7 @@ export function SimulationSetup() {
               }}
             >
               <PhoneCall aria-hidden="true" />
-              <span>{isReadyToCall ? "Start Call" : "Choose a scenario"}</span>
+              <span>{isReadyToCall ? "Start Call" : selectedScenario ? "Choose a caller" : "Choose a scenario"}</span>
             </button>
           </aside>
         </div>
