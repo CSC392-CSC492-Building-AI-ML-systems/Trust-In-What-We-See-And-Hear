@@ -1,5 +1,7 @@
 "use client";
 
+// AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+
 import {
   clearLocalSession,
   getValidAccessToken,
@@ -26,13 +28,18 @@ export async function apiFetch(
     throw new Error("Authentication required");
   }
 
+  const isFormData = body instanceof FormData;
   const response = await fetch(url, {
     method,
     headers: {
       Authorization: `Bearer ${accessToken}`,
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(body === undefined || isFormData ? {} : { "Content-Type": "application/json" }),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined
+      ? undefined
+      : isFormData
+        ? body
+        : JSON.stringify(body),
   });
 
   if (response.status === 401) {

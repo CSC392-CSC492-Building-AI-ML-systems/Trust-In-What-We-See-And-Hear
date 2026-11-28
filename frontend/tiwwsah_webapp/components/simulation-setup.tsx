@@ -1,8 +1,8 @@
 "use client";
 
+// AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+
 import { apiFetch } from "@/lib/api-fetch";
-import { saveMockCallHistoryItem } from "@/lib/mock-call-history";
-import type { CallSummary } from "@/lib/mock-call-history";
 import { formatCallDuration, useCallSession } from "@/components/call-session-provider";
 import type { ActiveCall } from "@/components/call-session-provider";
 import {
@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 type PublicUser = {
   user_id: string;
@@ -64,13 +65,13 @@ type Page<T> = { items: T[]; limit: number; offset: number };
 type ApiError = { detail?: { code?: string; message?: string } };
 type ScenarioFilter = "preset" | "custom";
 type CallStartResponse = { id: string; ws_url: string };
-type CallDetailResponse = { id: string; status: string; summary: CallSummary | null };
 type TranscriptMessage = { id: string; speaker: "caller" | "user"; text: string };
 type LocalSpeechState = "idle" | "speaking" | "processing";
 type CallConnectionState = "connecting" | "connected" | "ending" | "ended" | "error";
 type PendingCall = Omit<ActiveCall, "id" | "wsUrl" | "startedAt"> & {
   consentId: string;
   scenarioId: string;
+  personaUserId?: string;
 };
 type ServerMessage = {
   type: string;
@@ -83,37 +84,23 @@ type ServerMessage = {
 };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
-const USE_MOCK_CALL_SERVER = Boolean(process.env.NEXT_PUBLIC_MOCK_CALL_API_URL);
 const PAGE_SIZE = 100;
+const CALL_AMBIENCE_LEVEL = 0.024;
+// Stable UUID sentinels for the backend's future generic test-caller path.
+export const TEST_CALLER_USER_ID = "00000000-0000-0000-0000-000000000001";
+export const TEST_CALLER_CONSENT_ID = "00000000-0000-0000-0000-000000000002";
+const TEST_CALLER: PublicUser = {
+  user_id: TEST_CALLER_USER_ID,
+  username: "john-doe",
+  first_name: "John",
+  last_name: "Doe",
+  verified: true,
+};
 
 async function readResponse<T>(response: Response): Promise<T> {
   if (response.ok) return response.json() as Promise<T>;
   const error = await response.json().catch(() => null) as ApiError | null;
   throw new Error(error?.detail?.message ?? `Request failed (${response.status}).`);
-}
-
-async function saveCompletedMockCall(call: ActiveCall) {
-  for (let attempt = 0; attempt < 15; attempt += 1) {
-    await new Promise((resolve) => window.setTimeout(resolve, 1_000));
-    try {
-      const response = await fetch(`/api/mock-calls/${encodeURIComponent(call.id)}`, { cache: "no-store" });
-      if (!response.ok) continue;
-      const details = await response.json() as CallDetailResponse;
-      if (details.status !== "completed" || !details.summary) continue;
-      saveMockCallHistoryItem({
-        id: call.id,
-        callerName: call.callerName,
-        scenarioTitle: call.scenario.title,
-        difficulty: call.scenario.difficulty,
-        startedAt: call.startedAt,
-        endedAt: Date.now(),
-        summary: details.summary,
-      });
-      return;
-    } catch {
-      // The mock may still be preparing the canned result; retry briefly.
-    }
-  }
 }
 
 function displayName(user: PublicUser) {
@@ -251,14 +238,15 @@ function useCallConnection({
   speakerEnabled: boolean;
   onEnded: (reason: string) => void;
 }) {
-  const [connectionState, setConnectionState] = useState<CallConnectionState>("connecting");
-  const [connectionError, setConnectionError] = useState("");
+  const [connectionState, setConnectionState] = useState<CallConnectionState>(call.initialError ? "error" : "connecting");
+  const [connectionError, setConnectionError] = useState(call.initialError ?? "");
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
   const [microphoneStream, setMicrophoneStream] = useState<MediaStream | null>(null);
   const [localSpeechState, setLocalSpeechState] = useState<LocalSpeechState>("idle");
   const socketRef = useRef<WebSocket | null>(null);
   const inputContextRef = useRef<AudioContext | null>(null);
   const outputContextRef = useRef<AudioContext | null>(null);
+  const ambienceGainRef = useRef<GainNode | null>(null);
   const playbackRef = useRef<Promise<void>>(Promise.resolve());
   const mutedRef = useRef(muted);
   const speakerRef = useRef(speakerEnabled);
@@ -268,20 +256,29 @@ function useCallConnection({
   const onEndedRef = useRef(onEnded);
 
   useEffect(() => { mutedRef.current = muted; }, [muted]);
-  useEffect(() => { speakerRef.current = speakerEnabled; }, [speakerEnabled]);
+  useEffect(() => {
+    speakerRef.current = speakerEnabled;
+    const ambience = ambienceGainRef.current;
+    const context = outputContextRef.current;
+    if (ambience && context) {
+      ambience.gain.cancelScheduledValues(context.currentTime);
+      ambience.gain.setTargetAtTime(speakerEnabled ? CALL_AMBIENCE_LEVEL : 0, context.currentTime, 0.04);
+    }
+  }, [speakerEnabled]);
   useEffect(() => { onEndedRef.current = onEnded; }, [onEnded]);
 
   useEffect(() => {
+    if (call.initialError) return;
     let disposed = false;
     let processor: ScriptProcessorNode | null = null;
     let microphoneSource: MediaStreamAudioSourceNode | null = null;
     let silentGain: GainNode | null = null;
     let stream: MediaStream | null = null;
-    const socket = new WebSocket(call.wsUrl);
-    socketRef.current = socket;
+    let socket: WebSocket | null = null;
+    let ambienceSource: AudioBufferSourceNode | null = null;
 
     function send(message: object) {
-      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
     }
 
     function addCallerText(turnId: number, text: string) {
@@ -297,6 +294,45 @@ function useCallConnection({
       });
     }
 
+    async function startCallAmbience() {
+      if (disposed) return;
+      const outputContext = outputContextRef.current ?? new AudioContext();
+      outputContextRef.current = outputContext;
+      if (outputContext.state === "suspended") await outputContext.resume();
+      if (ambienceGainRef.current || disposed) return;
+
+      // A quiet, telephone-band noise floor prevents generated clips from
+      // switching abruptly between recorded room noise and digital silence.
+      const seconds = 2;
+      const noise = outputContext.createBuffer(1, outputContext.sampleRate * seconds, outputContext.sampleRate);
+      const samples = noise.getChannelData(0);
+      let previous = 0;
+      for (let index = 0; index < samples.length; index += 1) {
+        const white = Math.random() * 2 - 1;
+        previous = previous * 0.86 + white * 0.14;
+        samples[index] = previous;
+      }
+      const source = outputContext.createBufferSource();
+      const highPass = outputContext.createBiquadFilter();
+      const lowPass = outputContext.createBiquadFilter();
+      const gain = outputContext.createGain();
+      source.buffer = noise;
+      source.loop = true;
+      highPass.type = "highpass";
+      highPass.frequency.value = 180;
+      lowPass.type = "lowpass";
+      lowPass.frequency.value = 3_400;
+      gain.gain.setValueAtTime(0, outputContext.currentTime);
+      gain.gain.linearRampToValueAtTime(speakerRef.current ? CALL_AMBIENCE_LEVEL : 0, outputContext.currentTime + 0.3);
+      source.connect(highPass);
+      highPass.connect(lowPass);
+      lowPass.connect(gain);
+      gain.connect(outputContext.destination);
+      ambienceGainRef.current = gain;
+      ambienceSource = source;
+      source.start();
+    }
+
     async function playChunk(encodedAudio: string) {
       if (!speakerRef.current || disposed) return;
       const outputContext = outputContextRef.current ?? new AudioContext();
@@ -306,10 +342,37 @@ function useCallConnection({
       if (disposed || !speakerRef.current) return;
       await new Promise<void>((resolve) => {
         const source = outputContext.createBufferSource();
+        const clipHighPass = outputContext.createBiquadFilter();
+        const clipGain = outputContext.createGain();
         source.buffer = buffer;
-        source.connect(outputContext.destination);
+        // A small scheduling lead gives Web Audio time to prepare the source,
+        // avoiding a discontinuity on the exact frame playback begins.
+        const startAt = outputContext.currentTime + 0.018;
+        const endAt = startAt + buffer.duration;
+        const fadeIn = Math.min(0.095, buffer.duration / 4);
+        const fadeOut = Math.min(0.28, buffer.duration / 4);
+        const curveSteps = 32;
+        const fadeInCurve = new Float32Array(curveSteps);
+        const fadeOutCurve = new Float32Array(curveSteps);
+        for (let index = 0; index < curveSteps; index += 1) {
+          const progress = index / (curveSteps - 1);
+          fadeInCurve[index] = Math.sin(progress * Math.PI / 2);
+          // Begin lowering the clip earlier and approach silence with a zero
+          // slope, so its noise floor does not visibly "snap" off at the end.
+          fadeOutCurve[index] = 1 - progress * progress * (3 - 2 * progress);
+        }
+        clipHighPass.type = "highpass";
+        clipHighPass.frequency.value = 110;
+        clipHighPass.Q.value = 0.7;
+        clipGain.gain.setValueAtTime(0, startAt);
+        clipGain.gain.setValueCurveAtTime(fadeInCurve, startAt, fadeIn);
+        clipGain.gain.setValueAtTime(1, Math.max(startAt + fadeIn, endAt - fadeOut));
+        clipGain.gain.setValueCurveAtTime(fadeOutCurve, endAt - fadeOut, fadeOut);
+        source.connect(clipHighPass);
+        clipHighPass.connect(clipGain);
+        clipGain.connect(outputContext.destination);
         source.onended = () => resolve();
-        source.start();
+        source.start(startAt);
       });
     }
 
@@ -357,13 +420,13 @@ function useCallConnection({
             setLocalSpeechState("processing");
           }
         }
-        if (socket.readyState !== WebSocket.OPEN) return;
+        if (socket?.readyState !== WebSocket.OPEN) return;
         const pcm = pcm16At16K(samples, inputContext.sampleRate);
         socket.send(pcm.buffer);
       };
     }
 
-    socket.onmessage = (event) => {
+    function handleMessage(event: MessageEvent) {
       if (disposed) return;
       if (typeof event.data !== "string") return;
       let message: ServerMessage;
@@ -378,6 +441,7 @@ function useCallConnection({
         void startMicrophone()
           .then(() => {
             if (disposed) return;
+            void startCallAmbience();
             send({ type: "answered" });
             setConnectionState("connected");
           })
@@ -426,36 +490,53 @@ function useCallConnection({
         setConnectionState("ended");
         onEndedRef.current(message.reason ?? "completed");
       }
-    };
-    socket.onerror = () => {
+    }
+    function handleError() {
       if (disposed) return;
       setConnectionState("error");
       setConnectionError("Unable to connect to the simulation call server.");
-    };
-    socket.onclose = (event) => {
+    }
+    function handleClose(event: CloseEvent) {
       if (!disposed && !endedRef.current && event.code !== 1000) {
         setConnectionState("error");
         setConnectionError(event.code === 4401
           ? "This call link expired. Please start a new call."
           : "The simulation call disconnected unexpectedly.");
       }
-    };
+    }
+
+    // React replays effects once in development. Waiting one task prevents that
+    // discarded mount from consuming the backend's one-use call token.
+    const connectTimer = window.setTimeout(() => {
+      if (disposed) return;
+      socket = new WebSocket(call.wsUrl);
+      socketRef.current = socket;
+      socket.onmessage = handleMessage;
+      socket.onerror = handleError;
+      socket.onclose = handleClose;
+    }, 0);
 
     return () => {
       disposed = true;
+      window.clearTimeout(connectTimer);
       processor?.disconnect();
       microphoneSource?.disconnect();
       silentGain?.disconnect();
       stream?.getTracks().forEach((track) => track.stop());
-      socket.onmessage = null;
-      socket.onerror = null;
-      socket.onclose = null;
-      if (socket.readyState === WebSocket.OPEN && !endedRef.current) socket.send(JSON.stringify({ type: "hangup" }));
-      socket.close();
+      if (socket) {
+        socket.onmessage = null;
+        socket.onerror = null;
+        socket.onclose = null;
+        if (socket.readyState === WebSocket.OPEN && !endedRef.current) socket.send(JSON.stringify({ type: "hangup" }));
+        socket.close();
+      }
+      if (socketRef.current === socket) socketRef.current = null;
       if (inputContextRef.current) void inputContextRef.current.close();
+      try { ambienceSource?.stop(); } catch { /* The audio context may already be closed. */ }
       if (outputContextRef.current) void outputContextRef.current.close();
+      ambienceGainRef.current = null;
     };
-  }, [call.id, call.wsUrl]);
+  }, [call.id, call.initialError, call.wsUrl]);
 
   const hangUp = useCallback(() => {
     if (connectionState === "ending" || connectionState === "ended") return;
@@ -539,6 +620,7 @@ function ActiveCallInterface({
 }
 
 export function SimulationSetup() {
+  const router = useRouter();
   const { activeCall, elapsedSeconds, startCall, endCall: endActiveCall } = useCallSession();
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -557,6 +639,12 @@ export function SimulationSetup() {
   const [isStartingCall, setIsStartingCall] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [speakerEnabled, setSpeakerEnabled] = useState(true);
+  const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
+  const summaryRedirectTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (summaryRedirectTimerRef.current !== null) window.clearTimeout(summaryRedirectTimerRef.current);
+  }, []);
 
   const loadSetup = useCallback(async () => {
     if (!API_URL) throw new Error("NEXT_PUBLIC_API_URL is not configured.");
@@ -601,7 +689,9 @@ export function SimulationSetup() {
   const availableByFriend = new Map(availableConsents.map((consent) => [consent.user.user_id, consent]));
   const selectedScenario = scenarios.find((scenario) => scenario.id === selectedScenarioId);
   const selectedConsent = availableConsents.find((consent) => consent.id === selectedConsentId);
-  const isReadyToCall = Boolean(selectedScenario && selectedConsent);
+  const isTestCallerSelected = selectedConsentId === TEST_CALLER_CONSENT_ID;
+  const selectedCaller = isTestCallerSelected ? TEST_CALLER : selectedConsent?.user;
+  const isReadyToCall = Boolean(selectedScenario && selectedCaller);
 
   async function requestConsent(friend: Friend) {
     if (!API_URL) return;
@@ -625,12 +715,11 @@ export function SimulationSetup() {
     setIsStartingCall(true);
     setError("");
     try {
-      const response = USE_MOCK_CALL_SERVER
-        ? await fetch("/api/mock-calls", { method: "POST" })
-        : await apiFetch(`${API_URL}/api/v1/calls`, "POST", {
-            consent_id: incomingCall.consentId,
-            scenario_id: incomingCall.scenarioId,
-          });
+      const response = await apiFetch(`${API_URL}/api/v1/calls`, "POST", {
+        consent_id: incomingCall.consentId,
+        scenario_id: incomingCall.scenarioId,
+        ...(incomingCall.personaUserId ? { persona_user_id: incomingCall.personaUserId } : {}),
+      });
       const createdCall = await readResponse<CallStartResponse>(response);
       startCall({
         id: createdCall.id,
@@ -641,19 +730,39 @@ export function SimulationSetup() {
       });
       setIncomingCall(null);
     } catch (startError) {
+      const message = startError instanceof Error ? startError.message : "Unable to start the simulation call.";
+      if (incomingCall.personaUserId === TEST_CALLER_USER_ID) {
+        startCall({
+          id: `test-caller-${Date.now()}`,
+          wsUrl: "",
+          initialError: message,
+          callerName: incomingCall.callerName,
+          callerInitials: incomingCall.callerInitials,
+          scenario: incomingCall.scenario,
+        });
+      } else {
+        setError(message);
+      }
       setIncomingCall(null);
-      setError(startError instanceof Error ? startError.message : "Unable to start the simulation call.");
     } finally {
       setIsStartingCall(false);
     }
   }
 
   function finishCall(reason: string) {
-    if (activeCall && USE_MOCK_CALL_SERVER) void saveCompletedMockCall(activeCall);
-    endActiveCall();
+    const completedCallId = activeCall?.id;
     setIsMuted(false);
     setSpeakerEnabled(true);
     setSelectedConsentId("");
+    if (completedCallId && reason !== "hangup" && reason !== "error") {
+      setIsGeneratingSummary(true);
+      summaryRedirectTimerRef.current = window.setTimeout(() => {
+        endActiveCall();
+        router.push(`/history?call=${encodeURIComponent(completedCallId)}`);
+      }, 5_000);
+      return;
+    }
+    endActiveCall();
     setNotice(reason === "error"
       ? "The simulation ended because the call server encountered an error."
       : "The simulation has ended. Your results will be available in call history shortly.");
@@ -661,15 +770,26 @@ export function SimulationSetup() {
   }
 
   if (activeCall) {
-    return <ActiveCallInterface
-      call={activeCall}
-      elapsedSeconds={elapsedSeconds}
-      muted={isMuted}
-      speakerEnabled={speakerEnabled}
-      onMutedChange={() => setIsMuted((current) => !current)}
-      onSpeakerChange={() => setSpeakerEnabled((current) => !current)}
-      onEnded={finishCall}
-    />;
+    return <>
+      <ActiveCallInterface
+        call={activeCall}
+        elapsedSeconds={elapsedSeconds}
+        muted={isMuted}
+        speakerEnabled={speakerEnabled}
+        onMutedChange={() => setIsMuted((current) => !current)}
+        onSpeakerChange={() => setSpeakerEnabled((current) => !current)}
+        onEnded={finishCall}
+      />
+      {isGeneratingSummary && <section className="summary-generation-page">
+        <div className="summary-generation-card" role="status" aria-live="polite">
+          <span className="summary-generation-icon"><Check aria-hidden="true" /></span>
+          <p className="eyebrow">Simulation complete</p>
+          <h1>Call ended</h1>
+          <div className="summary-generation-progress"><LoaderCircle className="spin" aria-hidden="true" /><span>Generating your summary…</span></div>
+          <p>We’re reviewing the conversation and preparing your personalized feedback.</p>
+        </div>
+      </section>}
+    </>;
   }
 
   return (
@@ -747,12 +867,16 @@ export function SimulationSetup() {
                   })}</div> : <div className="simulation-inline-empty"><UsersRound aria-hidden="true" /><div><h3>No friends available</h3><p>Add friends from the Friends tab before requesting consent.</p></div></div>}
                 </div>
                 <div className="consent-column">
-                  <div className="consent-column-heading"><div><h3>Approved friends</h3><p>Choose an accepted consent for this call.</p></div><span>{availableConsents.length}</span></div>
-                  {availableConsents.length ? <div className="approved-consents">{availableConsents.map((consent) => (
+                  <div className="consent-column-heading"><div><h3>Approved friends</h3><p>Choose an accepted consent or the generic test caller.</p></div><span>{availableConsents.length + 1}</span></div>
+                  <div className="approved-consents">
+                    <button type="button" className={`approved-consent ${isTestCallerSelected ? "approved-consent-selected" : ""}`} onClick={() => setSelectedConsentId(TEST_CALLER_CONSENT_ID)} aria-pressed={isTestCallerSelected}>
+                      <div className="friend-avatar">JD</div><span><strong>John Doe</strong><small>Generic test voice</small><small>Always available · no consent required</small></span><span className="approved-check"><Check aria-hidden="true" /></span>
+                    </button>
+                    {availableConsents.map((consent) => (
                     <button key={consent.id} type="button" className={`approved-consent ${selectedConsentId === consent.id ? "approved-consent-selected" : ""}`} onClick={() => setSelectedConsentId(consent.id)} aria-pressed={selectedConsentId === consent.id}>
                       <div className="friend-avatar">{initials(consent.user)}</div><span><strong>{displayName(consent.user)}</strong><small>@{consent.user.username}</small><small>{expiryLabel(consent.expires_at)}</small></span><span className="approved-check"><Check aria-hidden="true" /></span>
                     </button>
-                  ))}</div> : <div className="simulation-inline-empty"><ShieldCheck aria-hidden="true" /><div><h3>No approved consents yet</h3><p>Once a friend accepts your request, they will become available here.</p></div></div>}
+                  ))}</div>
                 </div>
               </div>}
             </section>
@@ -761,20 +885,21 @@ export function SimulationSetup() {
           <aside className="simulation-summary">
             <p className="eyebrow">Your setup</p><h2>Simulation summary</h2>
             <div className="summary-item"><span><Sparkles aria-hidden="true" /></span><div><small>Scenario</small><strong className={!selectedScenario ? "summary-placeholder" : ""}>{selectedScenario?.title ?? "Not selected"}</strong></div></div>
-            <div className="summary-item"><span><UserRound aria-hidden="true" /></span><div><small>Caller</small><strong className={!selectedConsent ? "summary-placeholder" : ""}>{selectedConsent ? displayName(selectedConsent.user) : "Not selected"}</strong></div></div>
+            <div className="summary-item"><span><UserRound aria-hidden="true" /></span><div><small>Caller</small><strong className={!selectedCaller ? "summary-placeholder" : ""}>{selectedCaller ? displayName(selectedCaller) : "Not selected"}</strong></div></div>
             <div className="summary-note"><ShieldCheck aria-hidden="true" /><p>You can end the simulation call at any time.</p></div>
             <button
               type="button"
               className={isReadyToCall ? "start-call-ready" : ""}
               disabled={!isReadyToCall}
               onClick={() => {
-                if (!selectedScenario || !selectedConsent) return;
+                if (!selectedScenario || !selectedCaller) return;
                 setNotice("");
                 setIncomingCall({
-                  consentId: selectedConsent.id,
+                  consentId: isTestCallerSelected ? TEST_CALLER_CONSENT_ID : selectedConsent!.id,
                   scenarioId: selectedScenario.id,
-                  callerName: displayName(selectedConsent.user),
-                  callerInitials: initials(selectedConsent.user),
+                  ...(isTestCallerSelected ? { personaUserId: TEST_CALLER_USER_ID } : {}),
+                  callerName: displayName(selectedCaller),
+                  callerInitials: initials(selectedCaller),
                   scenario: {
                     title: selectedScenario.title,
                     difficulty: selectedScenario.difficulty,

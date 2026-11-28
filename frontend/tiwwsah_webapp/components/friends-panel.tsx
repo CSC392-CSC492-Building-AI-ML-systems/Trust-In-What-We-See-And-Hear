@@ -1,5 +1,7 @@
 "use client";
 
+// AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+
 import { apiFetch } from "@/lib/api-fetch";
 import {
   Check,
@@ -8,6 +10,7 @@ import {
   Clock3,
   LoaderCircle,
   MoreHorizontal,
+  NotebookPen,
   Search,
   UserMinus,
   UserPlus,
@@ -24,7 +27,7 @@ type PublicUser = {
   verified: boolean;
 };
 
-type Friend = PublicUser & { friends_since: string };
+type Friend = PublicUser & { friends_since: string; notes: string | null };
 
 type FriendRequest = {
   id: string;
@@ -120,6 +123,8 @@ export function FriendsPanel() {
   const [busyAction, setBusyAction] = useState("");
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [openConsentId, setOpenConsentId] = useState<string | null>(null);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -263,6 +268,28 @@ export function FriendsPanel() {
     }
   }
 
+  async function saveFriendNote(event: FormEvent<HTMLFormElement>, friend: Friend) {
+    event.preventDefault();
+    if (!API_URL) return;
+    setBusyAction(`note:${friend.user_id}`);
+    setError("");
+    setNotice("");
+    try {
+      const response = await apiFetch(`${API_URL}/api/v1/friends/${friend.user_id}/notes`, "PUT", {
+        notes: noteDraft.trim() || null,
+      });
+      const updated = await readResponse<Friend>(response);
+      setFriends((current) => current.map((item) => item.user_id === updated.user_id ? updated : item));
+      setEditingNoteId(null);
+      setNoteDraft("");
+      setNotice(updated.notes ? `Private note saved for ${displayName(updated)}.` : `Private note cleared for ${displayName(updated)}.`);
+    } catch (noteError) {
+      setError(noteError instanceof Error ? noteError.message : "Unable to save the private note.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
   async function respondToConsent(request: ConsentRequest, action: "accept" | "decline") {
     if (!API_URL) return;
     setBusyAction(`${action}-consent:${request.id}`);
@@ -347,7 +374,7 @@ export function FriendsPanel() {
                   </div>
                 </div>}
                 <div className="friend-avatar">{initials(friend)}</div>
-                <UserIdentity user={friend} detail={`Friends since ${formatDate(friend.friends_since)}`} />
+                <UserIdentity user={friend} detail={`Friends since ${formatDate(friend.friends_since)}`} note={friend.notes} />
                 <div className="friend-row-controls">
                   <div className="friend-menu" data-friend-menu>
                     <button
@@ -363,6 +390,20 @@ export function FriendsPanel() {
                     {openMenuId === friend.user_id && (
                       <div className="friend-menu-popover" role="menu">
                         <button
+                          className="friend-note-menu-item"
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            setEditingNoteId(friend.user_id);
+                            setNoteDraft(friend.notes ?? "");
+                          }}
+                        >
+                          <NotebookPen aria-hidden="true" />
+                          {friend.notes ? "Edit private note" : "Add private note"}
+                        </button>
+                        <button
+                          className="friend-remove-menu-item"
                           type="button"
                           role="menuitem"
                           onClick={() => {
@@ -378,6 +419,12 @@ export function FriendsPanel() {
                     )}
                   </div>
                 </div>
+                {editingNoteId === friend.user_id && <form className="friend-note-editor" onSubmit={(event) => void saveFriendNote(event, friend)}>
+                  <div><label htmlFor={`friend-note-${friend.user_id}`}>Private call context</label><small>This gives the AI more context about the peple you know. Only you can see this, the AI caller may use it when simulating this friend.</small></div>
+                  <textarea id={`friend-note-${friend.user_id}`} value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} maxLength={100} rows={2} placeholder="e.g. We met at UofT, they are my best friend, etc." autoFocus />
+                  <span className="friend-note-count">{noteDraft.length}/100</span>
+                  <div className="friend-note-actions"><button type="button" onClick={() => { setEditingNoteId(null); setNoteDraft(""); }} disabled={busyAction === `note:${friend.user_id}`}>Cancel</button><button type="submit" disabled={busyAction === `note:${friend.user_id}`}>{busyAction === `note:${friend.user_id}` ? <LoaderCircle className="spin" aria-hidden="true" /> : <Check aria-hidden="true" />}{busyAction === `note:${friend.user_id}` ? "Saving…" : "Save note"}</button></div>
+                </form>}
               </article>;
             })}</div> : <EmptyList icon={UsersRound} title="No friends yet" description="Send a request by username to start building your trusted circle." />
           ) : activeTab === "incoming" ? (
@@ -403,8 +450,8 @@ export function FriendsPanel() {
   );
 }
 
-function UserIdentity({ user, detail }: { user: PublicUser; detail: string }) {
-  return <div className="friend-identity"><div><h2>{displayName(user)}</h2></div><p>@{user.username}</p><small>{detail}</small></div>;
+function UserIdentity({ user, detail, note }: { user: PublicUser; detail: string; note?: string | null }) {
+  return <div className="friend-identity"><div><h2>{displayName(user)}</h2></div><p>@{user.username}</p><small>{detail}</small>{note && <small className="friend-note-preview"><NotebookPen aria-hidden="true" />{note}</small>}</div>;
 }
 
 function EmptyList({ icon: Icon, title, description }: { icon: typeof UsersRound; title: string; description: string }) {

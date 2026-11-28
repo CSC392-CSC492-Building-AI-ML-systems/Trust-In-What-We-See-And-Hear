@@ -1,10 +1,13 @@
 "use client";
 
+// AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+
 import { createContext, ReactNode, useContext, useEffect, useMemo, useState } from "react";
 
 export type ActiveCall = {
   id: string;
   wsUrl: string;
+  initialError?: string;
   startedAt: number;
   callerName: string;
   callerInitials: string;

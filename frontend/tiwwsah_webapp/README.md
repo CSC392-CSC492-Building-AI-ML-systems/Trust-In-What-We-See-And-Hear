@@ -21,22 +21,10 @@ It needs `.env.local` (copy `.env.example`, or let the root `npm run setup` crea
 
 - [Identity verification](docs/identity-verification.md): the verification endpoints, the
   `/verify-identity` page and what the frontend needs to implement.
+- [AI-assisted development](docs/ai-assisted-development.md): frontend features and files
+  developed with Codex assistance.
 
-## Mock calls
-
-To exercise the full browser call flow without the GPU pipeline, run the mock
-server and point the frontend at it:
-
-```bash
-cd ../../backend
-uv run uvicorn --app-dir ../voice-pipeline mock_server:app --port 8001
-```
-
-```env
-NEXT_PUBLIC_MOCK_CALL_API_URL=http://127.0.0.1:8001
-```
-
-Restart Next.js after changing the environment. Leave this variable unset to
-create authenticated calls through `NEXT_PUBLIC_API_URL` in production.
 
 ## Supabase login
+
+AI-assisted documentation (written with Codex), cited per the CSC398 AI policy.
