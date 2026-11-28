@@ -128,10 +128,24 @@ its own safeguards before generating speech.
 
 `scenario.ask` comes from `scam_scenarios.ask` (migration 0005). Scenarios
 created before that column have no ask, and `POST /calls` refuses them with
-`scenario_incomplete`; there is no fallback money request. `details` holds only the
-target's own private note about the persona (`PUT /friends/{user_id}/notes`),
-under the key `What they know about you`; the persona's notes are never used.
-Whose onboarding answers may also populate `details` is still undecided. See
-[FOLLOW_UPS.md](FOLLOW_UPS.md).
+`scenario_incomplete`; there is no fallback money request.
 
-AI-assisted documentation (Codex), cited per the CSC398 AI policy.
+`details` holds only facts from the person being called (the target, who is the
+user starting the call), never from the persona:
+
+| Key | Value | Source |
+|---|---|---|
+| `What they know about you` | The target's note about the persona | `friendships` (`PUT /friends/{user_id}/notes`) |
+| The answer's key | The answer | Every answer in the target's own `users.onboarding_answers` |
+
+Each onboarding answer is passed on as it is stored. `details` values must be
+text, so a non-text answer is sent as its JSON (`["technology", "travel"]`);
+the pipeline's `prompt_safe` removes the brackets and quotes, so the caller
+sees `technology, travel`. Underscores in keys become spaces (`age range`),
+since `prompt_safe` removes them too. `null` answers are skipped.
+The limits above still apply: 8 details in all, so answers past the seventh
+are dropped with a warning when the user has a note. See `onboarding_details`
+in `service.py`, and [FOLLOW_UPS.md](FOLLOW_UPS.md) for why.
+
+AI-assisted documentation (Codex and Claude Code), cited per the CSC398 AI
+policy.
