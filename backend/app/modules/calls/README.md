@@ -128,24 +128,24 @@ its own safeguards before generating speech.
 
 `scenario.ask` comes from `scam_scenarios.ask` (migration 0005). Scenarios
 created before that column have no ask, and `POST /calls` refuses them with
-`scenario_incomplete`; there is no fallback money request. `details` holds only facts from
-the person being called (the target, who is the user starting the call), never
-from the persona:
+`scenario_incomplete`; there is no fallback money request.
+
+`details` holds only facts from the person being called (the target, who is the
+user starting the call), never from the persona:
 
 | Key | Value | Source |
 |---|---|---|
-| `What they know about you` | The target's own private note about the persona | `PUT /friends/{user_id}/notes` (`friendships`) |
-| `Their interests` | The target's interests, comma-separated, whole interests up to 100 characters | `interests` in the target's own `users.onboarding_answers`: a list of strings, or comma-separated text |
+| `What they know about you` | The target's note about the persona | `friendships` (`PUT /friends/{user_id}/notes`) |
+| The answer's key | The answer | Every answer in the target's own `users.onboarding_answers` |
 
-Why only the target's: the onboarding form tells users their answers are used
-"only to personalize your training", and a call is the target's training. The
-persona's answers and notes would be their data used in someone else's
-training, so they are never read. The onboarding questions are not decided yet
-(the answers have no fixed keys), so only answers chosen on purpose are used;
-the full rationale is in [FOLLOW_UPS.md](FOLLOW_UPS.md). Only `interests` is used: other answers
-(such as `age_range`) add nothing to the conversation and are not given to the
-caller, and the answers are free-form JSON, so unknown keys are ignored rather
-than passed on. A missing, removed or malformed answer adds no detail. To use
-another answer, add it to `onboarding_details` in `service.py` with a test.
+Each onboarding answer is passed on as it is stored. `details` values must be
+text, so a non-text answer is sent as its JSON (`["technology", "travel"]`);
+the pipeline's `prompt_safe` removes the brackets and quotes, so the caller
+sees `technology, travel`. Underscores in keys become spaces (`age range`),
+since `prompt_safe` removes them too. `null` answers are skipped.
+The limits above still apply: 8 details in all, so answers past the seventh
+are dropped with a warning when the user has a note. See `onboarding_details`
+in `service.py`, and [FOLLOW_UPS.md](FOLLOW_UPS.md) for why.
 
-AI-assisted documentation (Codex), cited per the CSC398 AI policy.
+AI-assisted documentation (Codex and Claude Code), cited per the CSC398 AI
+policy.

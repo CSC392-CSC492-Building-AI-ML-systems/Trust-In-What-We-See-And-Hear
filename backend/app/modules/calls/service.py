@@ -18,6 +18,7 @@ AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
 """
 
 import hashlib
+import json
 import logging
 import secrets
 from datetime import timedelta
@@ -50,10 +51,6 @@ CALL_CONSENT_COLUMNS = (
 )
 # Shown to the caller as "- <key>: <value>"; keys at most 30 characters.
 TARGET_NOTES_KEY = "What they know about you"
-# From the target's own onboarding answer `interests`.
-TARGET_INTERESTS_KEY = "Their interests"
-# The call context's limit for a detail's value (context.py).
-DETAIL_VALUE_LIMIT = 100
 
 # Values of calls.failure_reason.
 TIMED_OUT = "timed_out"  # token never claimed in time, or no result arrived
@@ -95,35 +92,22 @@ def full_name(user: dict[str, Any]) -> str:
 
 
 def onboarding_details(answers: Any) -> dict[str, str]:
-    """Call-context details from the target's own onboarding answers.
+    """The target's onboarding answers as call-context details, all of them.
 
-    Only `interests` is used: a list of strings, or comma-separated text (what
-    the onboarding form's text field gives). Whole interests are kept while they
-    fit in one detail value. Every other answer, such as the age range, is
-    never given to the caller. Answers are free-form JSON, so anything else,
-    including a malformed `interests`, gives no details.
+    Details must be text, so a non-text answer is sent as its JSON (the
+    pipeline's prompt_safe removes the brackets and quotes, so
+    `["technology", "travel"]` reaches the caller as `technology, travel`).
+    Underscores in keys become spaces, since prompt_safe removes them too.
+    CallContext then applies its limits (8 details, keys 30 and values 100
+    characters).
     """
     if not isinstance(answers, dict):
         return {}
-    interests = answers.get("interests")
-    if isinstance(interests, str):
-        items = interests.split(",")
-    elif isinstance(interests, list):
-        items = [item for item in interests if isinstance(item, str)]
-    else:
-        return {}
-    kept: list[str] = []
-    seen: set[str] = set()
-    for item in items:
-        item = " ".join(item.split())
-        if not item or item.casefold() in seen:
-            continue
-        if kept and len(", ".join([*kept, item])) > DETAIL_VALUE_LIMIT:
-            break
-        seen.add(item.casefold())
-        kept.append(item)
-    # A single interest longer than the limit is shortened by CallContext.
-    return {TARGET_INTERESTS_KEY: ", ".join(kept)} if kept else {}
+    return {
+        key.replace("_", " "): value if isinstance(value, str) else json.dumps(value)
+        for key, value in answers.items()
+        if value is not None
+    }
 
 
 def build_context(
@@ -138,8 +122,8 @@ def build_context(
 
     - the target's own note about the persona (friends' notes), so the caller
       knows what the target knows about them;
-    - the target's interests, from their own onboarding answers
-      (`target_answers`, `users.onboarding_answers`; see `onboarding_details`).
+    - all of the target's own onboarding answers (`target_answers`,
+      `users.onboarding_answers`; see `onboarding_details`).
     """
     if not scenario.get("ask"):
         raise CallContextError(

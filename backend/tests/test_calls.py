@@ -204,12 +204,8 @@ def test_start_call_gives_the_caller_only_the_users_own_note(api, db):
     assert "friendship:friendships(" in db.sent("GET", "scam_consents")[0].url.params["select"]
 
 
-def test_start_call_gives_the_caller_the_users_own_interests(api, db):
-    answers = {
-        "age_range": "25-34",  # never given to the caller
-        "interests": ["technology", "travel"],
-        "city": "Toronto",  # not an answer the caller may use
-    }
+def test_start_call_gives_the_caller_all_the_users_own_answers(api, db):
+    answers = {"age_range": "25-34", "interests": ["technology", "travel"], "city": "Toronto"}
     expect_call_start(db, consent_row=consent({ME: MY_NOTE}), answers=answers)
     response = api.post(
         "/api/v1/calls", json={"consent_id": str(CONSENT_ID), "scenario_id": str(SCENARIO_ID)}
@@ -217,7 +213,9 @@ def test_start_call_gives_the_caller_the_users_own_interests(api, db):
     assert response.status_code == 202
     assert body(db.sent("POST", "calls")[0])["call_context"]["details"] == {
         "What they know about you": MY_NOTE,
-        "Their interests": "technology, travel",
+        "age range": "25-34",
+        "interests": '["technology", "travel"]',
+        "city": "Toronto",
     }
     # Only the current user's (the target's) answers are read, never the friend's.
     [profile] = db.sent("GET", "users")
@@ -232,24 +230,37 @@ def test_start_call_gives_the_caller_the_users_own_interests(api, db):
         (None, {}),  # no answers, or removed
         ("not an object", {}),
         ({}, {}),
-        ({"age_range": "25-34"}, {}),
-        ({"interests": None}, {}),
-        ({"interests": 3}, {}),
-        ({"interests": []}, {}),
-        ({"interests": " , ,"}, {}),
-        ({"interests": "technology, travel ,shopping"}, "technology, travel, shopping"),
-        ({"interests": ["  Board   games ", 7, None, "", "board games", "Music"]}, "Board games, Music"),
-        # Whole interests while they fit in 100 characters.
-        ({"interests": ["a" * 60, "b" * 38, "c"]}, f"{'a' * 60}, {'b' * 38}"),
-        # A single long interest is shortened by the call context instead.
-        ({"interests": ["x" * 150]}, "x" * 100),
+        ({"age_range": "25-34", "note": None}, {"age range": "25-34"}),
+        (
+            {"interests": ["technology", "travel"], "has_pets": True, "age": 30},
+            {"interests": '["technology", "travel"]', "has pets": "true", "age": "30"},
+        ),
+        ({"home": {"city": "Toronto"}}, {"home": '{"city": "Toronto"}'}),
+        # CallContext's limits still apply: values to 100 characters.
+        ({"story": "x" * 150}, {"story": "x" * 100}),
     ],
 )
-def test_onboarding_interests_in_the_call_context(answers, details):
-    if isinstance(details, str):
-        details = {"Their interests": details}
+def test_onboarding_answers_in_the_call_context(answers, details):
     context = build_context(consent(), scenario(), answers)
     assert context.to_dict()["details"] == details
+
+
+def test_the_caller_sees_answers_without_json_punctuation():
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parents[2] / "voice-pipeline"))
+    from pipeline.prompt import prompt_safe
+
+    details = build_context(consent(), scenario(), {"interests": ["technology", "travel"]})
+    assert prompt_safe(details.details["interests"]) == "technology, travel"
+
+
+def test_at_most_eight_details_reach_the_caller():
+    answers = {f"q{n}": f"answer {n}" for n in range(1, 10)}
+    details = build_context(consent({ME: MY_NOTE}), scenario(), answers).to_dict()["details"]
+    assert len(details) == 8
+    assert list(details)[:2] == ["What they know about you", "q1"]
 
 
 def timed_out(request):

@@ -86,7 +86,7 @@ async def start_call(
     until `status` is `completed` or `failed`.
 
     The caller knows the user's own note about the friend and the user's
-    `interests` from onboarding; nothing from the friend's profile is used.
+    onboarding answers; nothing from the friend's profile is used.
 
     The consent is only marked used after the scenario, the consent and the
     call context have been checked, so those errors leave it usable.
