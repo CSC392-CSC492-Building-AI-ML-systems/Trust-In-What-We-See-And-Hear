@@ -48,6 +48,10 @@ the full shape):
 
 - `ws_url` is complete, so the frontend does not need to know where the
   pipeline runs. The host is a backend setting.
+- A user with no friends yet sends `"test_friend": true` instead of
+  `consent_id`. The call comes from a made-up friend ("River", shown as
+  "Test friend" in history, `is_test: true`) in the default voice, and uses
+  no consent. Its claim always has `voice_url: null`.
 - The token is random (32 bytes or more, URL-safe), single use, and expires
   if not claimed within 2 minutes. Only a hash of it is stored.
 

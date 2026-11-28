@@ -47,7 +47,8 @@ costs money by the hour).
 - The app keeps no call transcripts: the text of a call lives only in the
   pipeline's memory during the call.
 - A call needs an accepted consent from the friend whose voice is used, and
-  each consent covers one call.
+  each consent covers one call. The only call without one is the test
+  friend (`test_friend: true`), which uses no real person's voice or details.
 - Never commit `.env` files or keys.
 - AI-assisted code and docs carry a line saying so, per the course's AI
   policy (see existing files for the wording).

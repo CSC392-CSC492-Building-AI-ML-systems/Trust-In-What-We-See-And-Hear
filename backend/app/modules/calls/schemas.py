@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from app.api.schemas import RequestModel
 
@@ -18,15 +18,33 @@ STATUS_DESCRIPTION = (
 
 
 class CallCreate(RequestModel):
-    consent_id: UUID = Field(
-        description="An accepted, unused, unexpired consent from `GET /consents`."
+    """Send exactly one of `consent_id` and `test_friend: true`."""
+
+    consent_id: UUID | None = Field(
+        default=None,
+        description="An accepted, unused, unexpired consent from `GET /consents`.",
+    )
+    test_friend: bool = Field(
+        default=False,
+        description=(
+            "Call from a made-up friend in the default voice instead, for a user "
+            "with no friends yet. Uses no consent."
+        ),
     )
     scenario_id: UUID = Field(description="A scenario from `GET /scenarios`.")
+
+    @model_validator(mode="after")
+    def one_caller(self) -> "CallCreate":
+        if self.test_friend == (self.consent_id is not None):
+            raise ValueError("Send either `consent_id` or `test_friend: true`, not both.")
+        return self
 
 
 class CallResponse(BaseModel):
     id: UUID
-    consent_id: UUID | None = Field(description="Null once the consent is deleted.")
+    consent_id: UUID | None = Field(
+        description="Null for a test-friend call, and once the consent is deleted."
+    )
     scenario_id: UUID | None = Field(description="Null once the scenario is deleted.")
     persona_name: str = Field(description="The friend whose voice was used, as at the call.")
     scenario_title: str = Field(description="The scenario's title, as at the call.")
@@ -41,6 +59,12 @@ class CallResponse(BaseModel):
     started_at: datetime | None
     ended_at: datetime | None
     duration_seconds: int | None
+    is_test: bool = Field(
+        description=(
+            'A test-friend call (`persona_name` is "Test friend"): no consent, '
+            "default voice."
+        )
+    )
 
 
 class CallStartResponse(CallResponse):

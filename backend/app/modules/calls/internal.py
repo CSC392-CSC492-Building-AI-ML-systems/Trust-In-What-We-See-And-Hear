@@ -104,7 +104,7 @@ async def claim_call(
     calls = await supabase_db.select(
         "calls",
         {"id": f"eq.{id}"},
-        "id,persona_user_id,call_context,max_duration_seconds",
+        "id,persona_user_id,is_test,call_context,max_duration_seconds",
     )
     if not calls:
         api_error(status.HTTP_404_NOT_FOUND, *CALL_NOT_FOUND)
@@ -135,18 +135,22 @@ async def claim_call(
         )
 
     # A persona who deleted their account is gone along with their consent.
-    if call["persona_user_id"] is None or not isinstance(call["call_context"], dict):
+    # A test-friend call never had a persona.
+    persona_gone = call["persona_user_id"] is None and not call["is_test"]
+    if persona_gone or not isinstance(call["call_context"], dict):
         await _fail(supabase_db, id, VOICE_UNAVAILABLE)
         api_error(
             status.HTTP_409_CONFLICT,
             "voice_unavailable",
             "The persona's voice is no longer available.",
         )
-    try:
-        voice_url = await _voice_url(call["persona_user_id"], supabase_db, storage, settings)
-    except Exception:
-        await _fail(supabase_db, id, VOICE_UNAVAILABLE)
-        raise
+    voice_url = None  # the test friend speaks in the default voice
+    if not call["is_test"]:
+        try:
+            voice_url = await _voice_url(call["persona_user_id"], supabase_db, storage, settings)
+        except Exception:
+            await _fail(supabase_db, id, VOICE_UNAVAILABLE)
+            raise
     return CallSetupResponse(
         context=call["call_context"],
         voice_url=voice_url,
