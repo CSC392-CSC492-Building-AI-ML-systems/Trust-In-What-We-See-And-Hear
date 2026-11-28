@@ -24,7 +24,6 @@ from app.modules.consents.service import (
     DATABASE_NOW,
     to_consent,
     usable_filters,
-    voice_is_ready,
 )
 from app.modules.friends.service import find_friendship
 
@@ -54,7 +53,6 @@ PENDING_NOT_FOUND = error_responses(
         error_responses(
             status.HTTP_409_CONFLICT,
             NOT_FRIENDS,
-            ("voice_not_ready", "The friend's voice is not ready to use."),
             ("consent_request_pending", "A request to this friend is already pending."),
             ("consent_available", "An accepted, unused consent from this friend exists."),
         ),
@@ -63,7 +61,11 @@ PENDING_NOT_FOUND = error_responses(
 async def request_consent(
     payload: ConsentRequestCreate, user: CurrentUser, supabase_db: SupabaseDb
 ) -> ConsentResponse:
-    """Ask a friend for consent to use their profile and voice in one call to the current user."""
+    """Ask a friend for consent to use their profile and voice in one call to the current user.
+
+    A friend with no usable voice can still be asked: their call uses the
+    voice pipeline's default voice.
+    """
     consenter_id = payload.consenter_user_id
     if consenter_id == user.user_id:
         api_error(
@@ -74,12 +76,6 @@ async def request_consent(
     friendship = await find_friendship(supabase_db, user.user_id, consenter_id)
     if friendship is None or friendship["status"] != "accepted":
         _not_friends()
-    if not await voice_is_ready(supabase_db, consenter_id):
-        api_error(
-            status.HTTP_409_CONFLICT,
-            "voice_not_ready",
-            "This friend's voice is not ready to use yet.",
-        )
     available = await supabase_db.select(
         "scam_consents",
         {**usable_filters(user.user_id), "consenter_id": f"eq.{consenter_id}"},
@@ -122,8 +118,8 @@ async def get_consents(
 ) -> Page[ConsentResponse]:
     """List the current user's accepted, unused, unexpired consents, soonest to expire first.
 
-    `usable` is false for one whose friend's voice is not ready; starting a call
-    with it fails until the voice is ready again.
+    The friend's voice does not affect `usable`: a call to a friend with no
+    usable voice uses the default voice.
     """
     now = clock.now()
     rows = await supabase_db.select(

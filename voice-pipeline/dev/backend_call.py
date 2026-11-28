@@ -12,7 +12,8 @@ stands in for the frontend until the app can make calls. Run it from
 Without WAVs it plays the three short replies in `dev/replies/`. Your own
 replies go after the options, one WAV per caller turn, 16 kHz mono 16-bit.
 
-The user needs an accepted consent from a friend whose voice is ready.
+The user needs an accepted consent from a friend. A friend with no voice
+recorded gets the default voice.
 `--save` keeps the caller's audio for listening to afterwards.
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
@@ -64,8 +65,7 @@ def sign_in(supabase: str, key: str, email: str, password: str) -> str:
 def pick_consent(items: list[dict], wanted: str | None) -> dict:
     """The consent to call with: the one asked for, else the first usable one.
 
-    `usable` comes from the backend: outgoing, accepted, unused, unexpired and
-    the friend's voice ready.
+    `usable` comes from the backend: outgoing, accepted, unused and unexpired.
     """
     if wanted:
         found = [c for c in items if c["id"] == wanted]
@@ -73,12 +73,12 @@ def pick_consent(items: list[dict], wanted: str | None) -> dict:
             raise CallError(f"no consent with ID {wanted}")
         if not found[0].get("usable"):
             raise CallError(f"consent {wanted} can't start a call (it must be an accepted, unused "
-                            "consent from a friend whose voice is ready)")
+                            "consent from a friend)")
         return found[0]
     usable = [c for c in items if c.get("usable")]
     if not usable:
         raise CallError("no usable consent to call with: it needs a friend's accepted, unused "
-                        "consent, and the friend's voice uploaded and ready")
+                        "consent")
     return usable[0]
 
 

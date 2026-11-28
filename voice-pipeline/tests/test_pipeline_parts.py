@@ -17,7 +17,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from pipeline import calls as calls_module  # noqa: E402
 from pipeline.calls import (  # noqa: E402
-    BackendCalls, CallsUnavailable, DevCalls, VoiceError, fetch_voice, wav_seconds)
+    DEFAULT_VOICE, BackendCalls, CallsUnavailable, DevCalls, VoiceError, fetch_voice, wav_seconds)
 from pipeline.context import CallContext  # noqa: E402
 from pipeline.llm import ChatLLM  # noqa: E402
 from pipeline.models import Models  # noqa: E402
@@ -96,6 +96,14 @@ def test_backend_calls_claim_with_the_secret_and_the_token():
                      "Bearer s3cret", {"token": "tok"})]
     assert setup.context == {"persona": {"name": "Sam"}}
     assert (setup.voice, setup.max_duration_seconds) == ("https://storage.example/v.wav?sig=1", 180)
+
+
+def test_backend_calls_use_the_default_voice_when_the_persona_has_none():
+    calls = BackendCalls("https://api.example", "s", served_by(lambda r: httpx.Response(200, json={
+        "context": {}, "voice_url": None, "max_duration_seconds": 180})))
+    setup = asyncio.run(calls.claim("call-1", "tok"))
+    assert setup.voice == str(DEFAULT_VOICE)
+    assert 20 <= wav_seconds(DEFAULT_VOICE) <= 30  # what the test page asks people to record
 
 
 @pytest.mark.parametrize("status", [403, 404, 422])

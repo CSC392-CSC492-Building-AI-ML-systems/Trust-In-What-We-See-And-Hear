@@ -66,8 +66,9 @@ On a simulated call, `user_id` is Alex (who receives the call) and `persona_user
 being impersonated).
 
 Before starting a simulated call, the backend must check that the consent is `accepted`, unused
-and not expired, that the two users are still friends, and that Sam's voice is `ready`, then mark
-the consent used. `use_consent` in `backend/app/modules/consents/service.py` does all of this.
+and not expired, and that the two users are still friends, then mark the consent used.
+`use_consent` in `backend/app/modules/consents/service.py` does all of this. If Sam's voice is not
+`ready`, the call uses the voice pipeline's default voice.
 
 ---
 

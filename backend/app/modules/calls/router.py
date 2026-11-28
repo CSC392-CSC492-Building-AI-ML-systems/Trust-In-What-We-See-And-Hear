@@ -66,7 +66,6 @@ CONSENT_UNUSABLE = (
         error_responses(
             status.HTTP_409_CONFLICT,
             CONSENT_UNUSABLE,
-            ("voice_not_ready", "The friend's voice is not ready to use."),
             ("scenario_incomplete", "The scenario has no `ask`; set one first."),
             ("call_context_invalid", "The scenario or profiles cannot be used for a call."),
         ),
