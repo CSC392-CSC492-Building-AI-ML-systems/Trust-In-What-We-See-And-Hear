@@ -135,8 +135,6 @@ def expect_call_start(db, scenario_row=None, consent_row=None, answers=None):
     db.on("GET", "scam_scenarios", rows(scenario_row or scenario()))
     db.on("GET", "scam_consents", rows(consent_row or consent()))  # read before anything is used
     db.on("GET", "users", rows({"onboarding_answers": answers}))
-    db.on("GET", "scam_consents", rows({"id": str(CONSENT_ID), "consenter_id": str(FRIEND)}))
-    db.on("GET", "voices", rows({"status": "ready"}))
     db.on("PATCH", "scam_consents", rows(consent()))
     db.on("POST", "calls", rows(call(), status=201))
 
@@ -272,8 +270,6 @@ def test_failed_call_insert_gives_the_consent_back(api, db, failure):
     db.on("GET", "scam_scenarios", rows(scenario()))
     db.on("GET", "scam_consents", rows(consent()))
     db.on("GET", "users", rows({"onboarding_answers": None}))
-    db.on("GET", "scam_consents", rows({"id": str(CONSENT_ID), "consenter_id": str(FRIEND)}))
-    db.on("GET", "voices", rows({"status": "ready"}))
     db.on("PATCH", "scam_consents", rows(consent()), rows({"id": str(CONSENT_ID)}))
     db.on("POST", "calls", failure)
 
@@ -293,8 +289,6 @@ def test_failed_restore_still_reports_the_original_error(api, db):
     db.on("GET", "scam_scenarios", rows(scenario()))
     db.on("GET", "scam_consents", rows(consent()))
     db.on("GET", "users", rows({"onboarding_answers": None}))
-    db.on("GET", "scam_consents", rows({"id": str(CONSENT_ID), "consenter_id": str(FRIEND)}))
-    db.on("GET", "voices", rows({"status": "ready"}))
     db.on("PATCH", "scam_consents", rows(consent()), httpx.Response(503))
     db.on("POST", "calls", httpx.Response(503))
     response = api.post(
@@ -354,27 +348,16 @@ def test_start_call_with_unusable_scenario_keeps_the_consent(api, db, changes, c
     assert db.sent("PATCH", "scam_consents") == []  # not used up
 
 
-@pytest.mark.parametrize(
-    ("use_replies", "code"),
-    [
-        ([rows()], "consent_unusable"),  # used by a concurrent request
-        (
-            [rows({"id": str(CONSENT_ID), "consenter_id": str(FRIEND)})],
-            "voice_not_ready",
-        ),
-    ],
-)
-def test_start_call_when_consent_cannot_be_used(api, db, use_replies, code):
+def test_start_call_when_consent_was_used_meanwhile(api, db):
     db.on("GET", "scam_scenarios", rows(scenario()))
-    db.on("GET", "scam_consents", rows(consent()), *use_replies)
+    db.on("GET", "scam_consents", rows(consent()))
     db.on("GET", "users", rows({"onboarding_answers": None}))
-    if code == "voice_not_ready":
-        db.on("GET", "voices", rows({"status": "failed"}))
+    db.on("PATCH", "scam_consents", rows())  # used by a concurrent request
     response = api.post(
         "/api/v1/calls", json={"consent_id": str(CONSENT_ID), "scenario_id": str(SCENARIO_ID)}
     )
     assert response.status_code == 409
-    assert response.json()["detail"]["code"] == code
+    assert response.json()["detail"]["code"] == "consent_unusable"
     assert db.sent("POST", "calls") == []
 
 
@@ -581,18 +564,29 @@ def test_claim_with_wrong_used_or_expired_token_is_403(api, db):
 
 
 @pytest.mark.parametrize(
-    ("persona", "voices"),
+    "voices",
     [
-        (str(FRIEND), rows()),  # voice deleted
-        (str(FRIEND), rows({"status": "failed", "sample_storage_path": SAMPLE_PATH})),
-        (None, None),  # the persona deleted their account
+        rows(),  # never recorded, or deleted
+        rows({"status": "uploaded", "sample_storage_path": None}),
+        rows({"status": "failed", "sample_storage_path": SAMPLE_PATH}),
     ],
 )
-def test_claim_when_voice_is_gone_fails_the_call(api, db, persona, voices):
-    db.on("GET", "calls", rows(stored_call(persona_user_id=persona)))
+def test_claim_without_a_usable_voice_uses_the_default_voice(api, db, storage_requests, voices):
+    db.on("GET", "calls", rows(stored_call()))
+    db.on("PATCH", "calls", rows({"id": str(CALL_ID)}))
+    db.on("GET", "voices", voices)
+    response = api.post(
+        f"/api/v1/internal/calls/{CALL_ID}/claim", json={"token": TOKEN}, headers=PIPELINE
+    )
+    assert response.status_code == 200
+    assert response.json()["voice_url"] is None  # the pipeline's default voice
+    assert storage_requests == []
+    assert len(db.sent("PATCH", "calls")) == 1  # claimed, not failed
+
+
+def test_claim_after_the_persona_deleted_their_account_fails_the_call(api, db):
+    db.on("GET", "calls", rows(stored_call(persona_user_id=None)))
     db.on("PATCH", "calls", rows({"id": str(CALL_ID)}), rows({"id": str(CALL_ID)}))
-    if voices is not None:
-        db.on("GET", "voices", voices)
     response = api.post(
         f"/api/v1/internal/calls/{CALL_ID}/claim", json={"token": TOKEN}, headers=PIPELINE
     )

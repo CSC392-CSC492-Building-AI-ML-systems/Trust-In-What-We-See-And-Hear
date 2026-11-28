@@ -56,7 +56,7 @@ TARGET_NOTES_KEY = "What they know about you"
 TIMED_OUT = "timed_out"  # token never claimed in time, or no result arrived
 ENDED_BY_ERROR = "error"  # the pipeline ended the call with an error
 NOT_SCORED = "not_scored"  # the call ended but has no result
-VOICE_UNAVAILABLE = "voice_unavailable"  # the persona's voice was gone at claim time
+VOICE_UNAVAILABLE = "voice_unavailable"  # persona gone, or their voice link failed, at claim
 
 FINISHED_STATUSES = frozenset({"completed", "failed", "canceled"})
 
