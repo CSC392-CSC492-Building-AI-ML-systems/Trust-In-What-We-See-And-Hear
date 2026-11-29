@@ -8,7 +8,9 @@ context. See `sample_call_context.json` for a complete example.
 `POST /calls` (`router.py`) performs the consent, friendship, voice and
 authentication checks, then builds the context with `build_context` in
 `service.py`. If validation fails, the call is not created and the consent is
-not used up.
+not used up. A test-friend call (`test_friend: true`) skips the consent and
+uses `build_test_context`: the persona is the made-up `TEST_FRIEND_PERSONA`,
+and `details` holds only the user's own onboarding answers (no friend's note).
 
 ## Required data
 

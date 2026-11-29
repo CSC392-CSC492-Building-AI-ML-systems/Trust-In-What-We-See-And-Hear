@@ -24,8 +24,10 @@ from app.modules.calls.schemas import (
 from app.modules.calls.service import (
     CALL_COLUMNS,
     CALL_CONSENT_COLUMNS,
+    TEST_FRIEND_NAME,
     CallContextError,
     build_context,
+    build_test_context,
     call_fields,
     fail_stale_calls,
     full_name,
@@ -41,6 +43,7 @@ from app.modules.consents.service import (
     use_consent,
 )
 from app.modules.scenarios.router import visible_to
+from app.modules.users.public import PUBLIC_USER_COLUMNS
 
 router = APIRouter(prefix="/calls", tags=["Calls"])
 
@@ -68,6 +71,7 @@ CONSENT_UNUSABLE = (
             CONSENT_UNUSABLE,
             ("scenario_incomplete", "The scenario has no `ask`; set one first."),
             ("call_context_invalid", "The scenario or profiles cannot be used for a call."),
+            ("profile_not_found", "A test-friend call needs the user's profile (onboarding)."),
         ),
         error_responses(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -89,6 +93,10 @@ async def start_call(
 
     The consent is only marked used after the scenario, the consent and the
     call context have been checked, so those errors leave it usable.
+
+    With `test_friend: true` instead of a `consent_id`, the call comes from a
+    made-up friend in the default voice. It uses no consent, because no real
+    person's voice or details are in it.
     """
     settings = request.app.state.settings
     if not settings.pipeline_ws_url or not pipeline_secret(settings):
@@ -107,31 +115,56 @@ async def start_call(
         api_error(status.HTTP_404_NOT_FOUND, "scenario_not_found", "Scenario not found.")
     scenario = scenarios[0]
 
-    # Read first, so the context is checked before the consent is used up.
-    consents = await supabase_db.select(
-        "scam_consents",
-        {"id": f"eq.{payload.consent_id}", **usable_filters(user.user_id)},
-        CALL_CONSENT_COLUMNS,
-    )
-    if not consents:
-        api_error(status.HTTP_409_CONFLICT, *CONSENT_UNUSABLE)
-    consent = consents[0]
-    # The target is the current user (the consent's requester), so only their
-    # own onboarding answers are read; the persona's are never used.
-    profiles = await supabase_db.select(
-        "users", {"id": f"eq.{user.user_id}"}, "onboarding_answers"
-    )
-    target_answers = profiles[0]["onboarding_answers"] if profiles else None
-    try:
-        context = build_context(consent, scenario, target_answers)
-    except CallContextError as exc:
-        api_error(status.HTTP_409_CONFLICT, exc.code, exc.message)
+    if payload.test_friend:
+        # The current user is the target; only their own answers are read.
+        targets = await supabase_db.select(
+            "users",
+            {"id": f"eq.{user.user_id}"},
+            f"{PUBLIC_USER_COLUMNS},onboarding_answers",
+        )
+        if not targets:
+            api_error(
+                status.HTTP_409_CONFLICT,
+                "profile_not_found",
+                "Finish onboarding before starting a call.",
+            )
+        target = targets[0]
+        try:
+            context = build_test_context(target, scenario, target["onboarding_answers"])
+        except CallContextError as exc:
+            api_error(status.HTTP_409_CONFLICT, exc.code, exc.message)
+        persona = {"persona_user_id": None, "consent_id": None, "persona_name": TEST_FRIEND_NAME}
+    else:
+        # Read first, so the context is checked before the consent is used up.
+        consents = await supabase_db.select(
+            "scam_consents",
+            {"id": f"eq.{payload.consent_id}", **usable_filters(user.user_id)},
+            CALL_CONSENT_COLUMNS,
+        )
+        if not consents:
+            api_error(status.HTTP_409_CONFLICT, *CONSENT_UNUSABLE)
+        consent = consents[0]
+        # The target is the current user (the consent's requester), so only their
+        # own onboarding answers are read; the persona's are never used.
+        profiles = await supabase_db.select(
+            "users", {"id": f"eq.{user.user_id}"}, "onboarding_answers"
+        )
+        target_answers = profiles[0]["onboarding_answers"] if profiles else None
+        try:
+            context = build_context(consent, scenario, target_answers)
+        except CallContextError as exc:
+            api_error(status.HTTP_409_CONFLICT, exc.code, exc.message)
 
-    try:
-        # Checks again, atomically, and fails if it was used meanwhile.
-        await use_consent(supabase_db, payload.consent_id, user.user_id)
-    except ConsentNotUsableError as exc:
-        api_error(status.HTTP_409_CONFLICT, exc.code, exc.message)
+        try:
+            # Checks again, atomically, and fails if it was used meanwhile.
+            await use_consent(supabase_db, payload.consent_id, user.user_id)
+        except ConsentNotUsableError as exc:
+            api_error(status.HTTP_409_CONFLICT, exc.code, exc.message)
+        persona = {
+            "persona_user_id": consent["consenter_id"],
+            "consent_id": str(payload.consent_id),
+            "persona_name": full_name(consent["consenter"]),
+        }
 
     token, token_hash = new_claim_token()
     claim_valid = timedelta(seconds=settings.call_claim_valid_seconds)
@@ -140,10 +173,9 @@ async def start_call(
             "calls",
             {
                 "user_id": str(user.user_id),
-                "persona_user_id": consent["consenter_id"],
-                "consent_id": str(payload.consent_id),
+                **persona,
+                "is_test": payload.test_friend,
                 "scenario_id": scenario["id"],
-                "persona_name": full_name(consent["consenter"]),
                 "scenario_title": scenario["title"],
                 "status": "queued",
                 "claim_token_hash": token_hash,
@@ -157,7 +189,8 @@ async def start_call(
         # The consent was used up for this call, which does not exist, so give
         # it back. If the insert did succeed and only its answer was lost, the
         # consent can start one more call; a call nobody connects to times out.
-        await restore_consent(supabase_db, payload.consent_id, user.user_id)
+        if payload.consent_id is not None:
+            await restore_consent(supabase_db, payload.consent_id, user.user_id)
         raise
     base = settings.pipeline_ws_url.rstrip("/")
     ws_url = f"{base}/ws/calls/{created['id']}?token={quote(token, safe='')}"

@@ -41,7 +41,8 @@ RESULT_COLUMNS = (
 )
 CALL_COLUMNS = (
     "id,consent_id,scenario_id,persona_name,scenario_title,status,created_at,"
-    f"started_at,ended_at,duration_seconds,failure_reason,result:call_results({RESULT_COLUMNS})"
+    "started_at,ended_at,duration_seconds,failure_reason,is_test,"
+    f"result:call_results({RESULT_COLUMNS})"
 )
 
 CALL_CONSENT_COLUMNS = (
@@ -51,6 +52,13 @@ CALL_CONSENT_COLUMNS = (
 )
 # Shown to the caller as "- <key>: <value>"; keys at most 30 characters.
 TARGET_NOTES_KEY = "What they know about you"
+
+# A test-friend call: a made-up friend speaking in the pipeline's default
+# voice, for a user with no friends to call from. No real person's voice or
+# details are used, so it needs no consent. The caller introduces themselves
+# as TEST_FRIEND_PERSONA; history shows TEST_FRIEND_NAME.
+TEST_FRIEND_NAME = "Test friend"
+TEST_FRIEND_PERSONA = "River"
 
 # Values of calls.failure_reason.
 TIMED_OUT = "timed_out"  # token never claimed in time, or no result arrived
@@ -125,12 +133,6 @@ def build_context(
     - all of the target's own onboarding answers (`target_answers`,
       `users.onboarding_answers`; see `onboarding_details`).
     """
-    if not scenario.get("ask"):
-        raise CallContextError(
-            "scenario_incomplete",
-            "This scenario has no request for the caller to make. Add one, then try again.",
-        )
-    target = consent["requester"]
     details = {}
     friendship = consent.get("friendship")
     if isinstance(friendship, dict):
@@ -138,8 +140,37 @@ def build_context(
         if note:
             details[TARGET_NOTES_KEY] = note
     details.update(onboarding_details(target_answers))
+    return _validated_context(
+        full_name(consent["consenter"]), consent["requester"], scenario, details
+    )
+
+
+def build_test_context(
+    target: dict[str, Any], scenario: dict[str, Any], target_answers: Any = None
+) -> CallContext:
+    """The validated call context for a test-friend call to `target` (a users row).
+
+    Like a friend's call, `details` holds the target's own onboarding answers.
+    There is no friendship, so there is no note about the persona.
+    """
+    return _validated_context(
+        TEST_FRIEND_PERSONA, target, scenario, onboarding_details(target_answers)
+    )
+
+
+def _validated_context(
+    persona_name: str,
+    target: dict[str, Any],
+    scenario: dict[str, Any],
+    details: dict[str, str],
+) -> CallContext:
+    if not scenario.get("ask"):
+        raise CallContextError(
+            "scenario_incomplete",
+            "This scenario has no request for the caller to make. Add one, then try again.",
+        )
     data = {
-        "persona": {"name": full_name(consent["consenter"]), "relationship": "friend"},
+        "persona": {"name": persona_name, "relationship": "friend"},
         "target": {"name": full_name(target), "called_as": target["first_name"]},
         "scenario": {
             "title": scenario["title"],
@@ -225,6 +256,7 @@ def call_fields(row: dict[str, Any]) -> dict[str, Any]:
         "started_at": row["started_at"],
         "ended_at": row["ended_at"],
         "duration_seconds": row["duration_seconds"],
+        "is_test": row["is_test"],
     }
 
 
