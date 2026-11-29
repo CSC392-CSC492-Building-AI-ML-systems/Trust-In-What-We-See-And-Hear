@@ -254,7 +254,7 @@ export const ONBOARDING_QUESTIONS: OnboardingQuestion[] = [
   {
     id: "scam_caution",
     kind: "select",
-    label: "How paranoid are you?",
+    label: "How cautious are you about unexpected calls?",
     icon: ShieldCheck,
     required: false,
     placeholder: "Select the closest match",
