@@ -113,6 +113,7 @@ def call(status="queued", result=None, **changes):
         "ended_at": None,
         "duration_seconds": None,
         "failure_reason": None,
+        "is_test": False,
         "result": result,
         **changes,
     }
@@ -259,6 +260,97 @@ def test_at_most_eight_details_reach_the_caller():
     details = build_context(consent({ME: MY_NOTE}), scenario(), answers).to_dict()["details"]
     assert len(details) == 8
     assert list(details)[:2] == ["What they know about you", "q1"]
+
+
+TEST_FRIEND_CALL = {"test_friend": True, "scenario_id": str(SCENARIO_ID)}
+
+
+def my_profile(answers=None):
+    return {**user_row(ME, "alex_morgan"), "onboarding_answers": answers}
+
+
+def test_start_test_friend_call(api, db):
+    # No consent is read or used: the unexpected-request check would fail.
+    db.on("GET", "scam_scenarios", rows(scenario()))
+    db.on("GET", "users", rows(my_profile({"city": "Toronto"})))
+    test_call = call(consent_id=None, persona_name="Test friend", is_test=True)
+    db.on("POST", "calls", rows(test_call, status=201))
+
+    response = api.post("/api/v1/calls", json=TEST_FRIEND_CALL)
+
+    assert response.status_code == 202
+    data = response.json()
+    assert data["is_test"] is True
+    assert data["consent_id"] is None
+    assert data["persona_name"] == "Test friend"
+    [profile] = db.sent("GET", "users")
+    assert profile.url.params["id"] == f"eq.{ME}"
+    assert "onboarding_answers" in profile.url.params["select"]
+    inserted = body(db.sent("POST", "calls")[0])
+    assert inserted["user_id"] == str(ME)
+    assert inserted["persona_user_id"] is None
+    assert inserted["consent_id"] is None
+    assert inserted["persona_name"] == "Test friend"
+    assert inserted["is_test"] is True
+    assert inserted["call_context"] == {
+        "persona": {"name": "River", "relationship": "friend"},
+        "target": {"name": "Alex Morgan", "called_as": "Alex"},
+        "scenario": {
+            "title": "Stuck abroad",
+            "situation": "Your friend says they lost their wallet abroad.",
+            "ask": "Send $300 by e-transfer.",
+            "tactics": ["urgency", "secrecy"],
+        },
+        # The user's own answers, as on a friend's call; there is no friend's note.
+        "details": {"city": "Toronto"},
+    }
+
+
+def test_friend_call_is_not_a_test_call(api, db):
+    expect_call_start(db)
+    response = api.post(
+        "/api/v1/calls", json={"consent_id": str(CONSENT_ID), "scenario_id": str(SCENARIO_ID)}
+    )
+    assert response.json()["is_test"] is False
+    assert body(db.sent("POST", "calls")[0])["is_test"] is False
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"scenario_id": str(SCENARIO_ID)},
+        {"test_friend": False, "scenario_id": str(SCENARIO_ID)},
+        {"consent_id": str(CONSENT_ID), "test_friend": True, "scenario_id": str(SCENARIO_ID)},
+    ],
+)
+def test_start_call_needs_a_consent_or_the_test_friend(api, db, payload):
+    response = api.post("/api/v1/calls", json=payload)
+    assert response.status_code == 422
+
+
+def test_test_friend_call_before_onboarding_is_409(api, db):
+    db.on("GET", "scam_scenarios", rows(scenario()))
+    db.on("GET", "users", rows())
+    response = api.post("/api/v1/calls", json=TEST_FRIEND_CALL)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "profile_not_found"
+
+
+def test_test_friend_call_with_incomplete_scenario_is_409(api, db):
+    db.on("GET", "scam_scenarios", rows(scenario(ask=None)))
+    db.on("GET", "users", rows(my_profile()))
+    response = api.post("/api/v1/calls", json=TEST_FRIEND_CALL)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "scenario_incomplete"
+
+
+def test_failed_test_friend_call_insert_restores_no_consent(api, db):
+    db.on("GET", "scam_scenarios", rows(scenario()))
+    db.on("GET", "users", rows(my_profile()))
+    db.on("POST", "calls", httpx.Response(503))
+    response = api.post("/api/v1/calls", json=TEST_FRIEND_CALL)
+    assert response.status_code == 503
+    assert db.sent("PATCH", "scam_consents") == []
 
 
 def timed_out(request):
@@ -488,6 +580,7 @@ def stored_call(**changes):
     return {
         "id": str(CALL_ID),
         "persona_user_id": str(FRIEND),
+        "is_test": False,
         "call_context": {"persona": {"name": "Sam Lee"}},
         "max_duration_seconds": 300,
         **changes,
@@ -599,6 +692,20 @@ def test_claim_after_the_persona_deleted_their_account_fails_the_call(api, db):
         "failure_reason": "voice_unavailable",
         "ended_at": "now",
     }
+
+
+def test_claim_test_friend_call_uses_the_default_voice(api, db, storage_requests):
+    # No persona, but not a deleted one: the call is claimed, not failed.
+    db.on("GET", "calls", rows(stored_call(persona_user_id=None, is_test=True)))
+    db.on("PATCH", "calls", rows({"id": str(CALL_ID)}))
+    response = api.post(
+        f"/api/v1/internal/calls/{CALL_ID}/claim", json={"token": TOKEN}, headers=PIPELINE
+    )
+    assert response.status_code == 200
+    assert response.json()["voice_url"] is None
+    assert storage_requests == []
+    assert len(db.sent("PATCH", "calls")) == 1
+    assert "is_test" in db.sent("GET", "calls")[0].url.params["select"]
 
 
 # Internal: result
