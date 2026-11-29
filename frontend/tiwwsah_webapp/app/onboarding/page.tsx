@@ -14,7 +14,7 @@ export default function OnboardingPage() {
       <section className="onboarding-content" aria-labelledby="onboarding-title">
         <div className="onboarding-intro">
           <h1 id="onboarding-title">Personalize your training</h1>
-          <p>Tell us a little about yourself so future simulations can feel relevant without collecting more information than we need.</p>
+          <p>Tell us a little about yourself so future simulations can feel relevant.</p>
         </div>
         <OnboardingForm />
       </section>
