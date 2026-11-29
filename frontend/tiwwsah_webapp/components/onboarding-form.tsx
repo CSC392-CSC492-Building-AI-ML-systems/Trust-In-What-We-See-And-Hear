@@ -7,6 +7,7 @@ import { apiFetch } from "@/lib/api-fetch";
 import {
   buildOnboardingAnswers,
   buildProfileFields,
+  noteFieldName,
   ONBOARDING_QUESTIONS,
   type OnboardingQuestion,
   usernameFromName,
@@ -134,7 +135,7 @@ export function OnboardingForm() {
         <ShieldCheck aria-hidden="true" />
         <div>
           <strong>Your privacy matters</strong>
-          <p>This information is used only to personalize your training. You’ll be able to review and change it from your profile.</p>
+          <p>Your answers are used to personalize your training and may be shared with the AI caller in your own practice calls. You can skip any question marked Optional.</p>
         </div>
       </div>
 
@@ -172,37 +173,104 @@ function QuestionField({ question }: { question: OnboardingQuestion }) {
             </label>
           ))}
         </div>
+        {question.note && <NoteInput question={question} note={question.note} />}
       </fieldset>
     );
   }
 
-  return (
+  if (question.kind !== "select") {
+    return (
+      <label className={className}>
+        <span>{heading}</span>
+        <LimitedInput
+          icon={Icon}
+          name={question.id}
+          label={`${question.label}${question.required ? "" : " (optional)"}`}
+          placeholder={question.placeholder}
+          maxLength={question.maxLength}
+          required={question.required}
+        />
+      </label>
+    );
+  }
+
+  const field = (
     <label className={className}>
       <span>{heading}</span>
       <div className="onboarding-control">
         <Icon aria-hidden="true" />
-        {question.kind === "select" ? (
-          <select name={question.id} defaultValue="" required={question.required}>
-            <option value="" disabled={question.required}>{question.placeholder}</option>
-            {question.options.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </select>
-        ) : (
-          <input
-            name={question.id}
-            type="text"
-            placeholder={question.placeholder}
-            maxLength={question.maxLength}
-            required={question.required}
-          />
-        )}
+        <select name={question.id} defaultValue="" required={question.required}>
+          <option value="" disabled={question.required}>{question.placeholder}</option>
+          {question.options.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </select>
       </div>
     </label>
+  );
+
+  if (!question.note) return field;
+
+  return (
+    <div className={`onboarding-question${question.wide ? " onboarding-field-wide" : ""}`}>
+      {field}
+      <NoteInput question={question} note={question.note} />
+    </div>
+  );
+}
+
+function NoteInput({ question, note }: {
+  question: OnboardingQuestion;
+  note: { placeholder: string; maxLength: number };
+}) {
+  return (
+    <LimitedInput
+      name={noteFieldName(question)}
+      label={`${question.label}: short description (optional)`}
+      placeholder={note.placeholder}
+      maxLength={note.maxLength}
+    />
+  );
+}
+
+/** A text input that shows a message once its character limit is reached. */
+function LimitedInput({ icon: Icon, name, label, placeholder, maxLength, required }: {
+  icon?: OnboardingQuestion["icon"];
+  name: string;
+  label: string;
+  placeholder: string;
+  maxLength: number;
+  required?: boolean;
+}) {
+  const [atLimit, setAtLimit] = useState(false);
+
+  return (
+    <div className="onboarding-limited">
+      <div className={`onboarding-control${atLimit ? " onboarding-control-limit" : ""}`}>
+        {Icon && <Icon aria-hidden="true" />}
+        <input
+          name={name}
+          type="text"
+          // Keeps the limit message out of the input's name when it is inside a <label>.
+          aria-label={label}
+          placeholder={placeholder}
+          maxLength={maxLength}
+          required={required}
+          onChange={(event) => setAtLimit(event.target.value.length >= maxLength)}
+        />
+      </div>
+      {atLimit && (
+        <p className="onboarding-limit-message" role="alert">
+          Character limit reached ({maxLength}/{maxLength})
+        </p>
+      )}
+    </div>
   );
 }
 
 /*
+
+AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
 
 Age range:
 Interests:
