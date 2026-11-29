@@ -1,11 +1,25 @@
 import {
+  Baby,
   Briefcase,
+  Building2,
   CalendarDays,
+  Coffee,
+  Globe,
+  GraduationCap,
+  History,
   Languages,
   type LucideIcon,
+  MapPin,
   MonitorSmartphone,
+  PawPrint,
+  ShieldCheck,
+  ShoppingCart,
+  Smartphone,
   Tag,
-  Users,
+  Trophy,
+  User,
+  Utensils,
+  Wallet,
 } from "lucide-react";
 
 /*
@@ -16,9 +30,15 @@ import {
  * - Answers are stored in `users.onboarding_answers` under the question's `id`.
  * - A question with `profileField` is saved to that `users` column instead
  *   (through PATCH /api/v1/users/me), not into the answers JSON.
+ * - A question's `note` is an optional short description, saved in the same answer.
+ *
+ * Keep each answer within 100 characters: the call context cuts off longer ones.
+ *
+ * AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
  */
 
 type Option = { value: string; label: string };
+type Note = { placeholder: string; maxLength: number };
 
 type BaseQuestion = {
   id: string;
@@ -32,11 +52,14 @@ type BaseQuestion = {
 };
 
 export type OnboardingQuestion =
-  | (BaseQuestion & { kind: "select"; placeholder: string; options: Option[] })
+  // With a note, stored as "value (note)".
+  | (BaseQuestion & { kind: "select"; placeholder: string; options: Option[]; note?: Note })
+  // Free text, stored as a string.
+  | (BaseQuestion & { kind: "text"; placeholder: string; maxLength: number })
   // Comma-separated text, stored as an array of strings.
   | (BaseQuestion & { kind: "list"; placeholder: string; maxLength: number })
-  // Checkboxes, stored as an array of the selected values.
-  | (BaseQuestion & { kind: "multiselect"; options: Option[] });
+  // Checkboxes, stored as an array of the selected values, then the note if there is one.
+  | (BaseQuestion & { kind: "multiselect"; options: Option[]; note?: Note });
 
 export const ONBOARDING_QUESTIONS: OnboardingQuestion[] = [
   {
@@ -67,6 +90,7 @@ export const ONBOARDING_QUESTIONS: OnboardingQuestion[] = [
       { value: "comfortable", label: "Comfortable — I use email, apps and social media daily" },
       { value: "advanced", label: "Advanced — I'm very confident with technology" },
     ],
+    note: { placeholder: "e.g. my kids help with updates", maxLength: 40 },
   },
   {
     id: "preferred_language",
@@ -110,6 +134,182 @@ export const ONBOARDING_QUESTIONS: OnboardingQuestion[] = [
       { value: "retired", label: "Retired" },
       { value: "other", label: "Other" },
     ],
+    note: { placeholder: "e.g. front desk at a clinic", maxLength: 40 },
+  },
+  {
+    id: "employer",
+    kind: "text",
+    label: "What company do you work at?",
+    icon: Building2,
+    required: false,
+    placeholder: "e.g. a local bank, part-time",
+    maxLength: 60,
+  },
+  {
+    id: "past_employers",
+    kind: "text",
+    label: "Company history",
+    icon: History,
+    required: false,
+    placeholder: "Where have you worked before?",
+    maxLength: 60,
+  },
+  {
+    id: "income_range",
+    kind: "select",
+    label: "Annual income range",
+    icon: Wallet,
+    required: false,
+    placeholder: "Select a range",
+    options: [
+      { value: "student", label: "Student" },
+      { value: "under-25k", label: "Under $25,000" },
+      { value: "25k-50k", label: "$25,000–$50,000" },
+      { value: "50k-100k", label: "$50,000–$100,000" },
+      { value: "100k-150k", label: "$100,000–$150,000" },
+      { value: "over-150k", label: "Over $150,000" },
+    ],
+  },
+  {
+    id: "education",
+    kind: "text",
+    label: "Education history",
+    icon: GraduationCap,
+    required: false,
+    wide: true,
+    placeholder: "Middle school, high school, university, etc.",
+    maxLength: 80,
+  },
+  {
+    id: "activities",
+    kind: "text",
+    label: "Clubs and extracurriculars",
+    icon: Trophy,
+    required: false,
+    placeholder: "e.g. chess club, weekend soccer",
+    maxLength: 60,
+  },
+  {
+    id: "city",
+    kind: "text",
+    label: "City",
+    icon: MapPin,
+    required: false,
+    placeholder: "e.g. Toronto",
+    maxLength: 40,
+  },
+  {
+    id: "ethnicity",
+    kind: "text",
+    label: "Ethnicity",
+    icon: Globe,
+    required: false,
+    placeholder: "Describe in your own words",
+    maxLength: 40,
+  },
+  {
+    id: "gender",
+    kind: "select",
+    label: "Gender",
+    icon: User,
+    required: false,
+    placeholder: "Select your gender",
+    options: [
+      { value: "woman", label: "Woman" },
+      { value: "man", label: "Man" },
+      { value: "non-binary", label: "Non-binary" },
+      { value: "other", label: "Other" },
+    ],
+    note: { placeholder: "Describe in your own words", maxLength: 40 },
+  },
+  {
+    id: "going_out",
+    kind: "select",
+    label: "Do you go out a lot?",
+    icon: Coffee,
+    required: false,
+    placeholder: "Select how often",
+    options: [
+      { value: "rarely", label: "Rarely" },
+      { value: "sometimes", label: "Sometimes" },
+      { value: "often", label: "Often" },
+    ],
+    note: { placeholder: "e.g. mostly weekend dinners", maxLength: 40 },
+  },
+  {
+    id: "online_spending",
+    kind: "select",
+    label: "How often do you shop online?",
+    icon: ShoppingCart,
+    required: false,
+    placeholder: "Select how often",
+    options: [
+      { value: "rarely", label: "Rarely" },
+      { value: "monthly", label: "Monthly" },
+      { value: "weekly", label: "Weekly" },
+      { value: "daily", label: "Daily" },
+    ],
+    note: { placeholder: "e.g. clothes and food delivery", maxLength: 40 },
+  },
+  {
+    id: "scam_caution",
+    kind: "select",
+    label: "How paranoid are you?",
+    icon: ShieldCheck,
+    required: false,
+    placeholder: "Select the closest match",
+    options: [
+      { value: "trusting", label: "Trusting — I usually take people at their word" },
+      { value: "balanced", label: "Balanced — it depends on the situation" },
+      { value: "cautious", label: "Cautious — I often double-check" },
+      { value: "very-cautious", label: "Very cautious — I assume it could be a scam" },
+    ],
+    note: { placeholder: "e.g. I never answer unknown numbers", maxLength: 40 },
+  },
+  {
+    id: "favourite_places",
+    kind: "text",
+    label: "Places you go often",
+    icon: Utensils,
+    required: false,
+    placeholder: "e.g. restaurants, cafés, gyms",
+    maxLength: 60,
+  },
+  {
+    id: "pets",
+    kind: "text",
+    label: "Pets",
+    icon: PawPrint,
+    required: false,
+    placeholder: "e.g. one dog and two cats",
+    maxLength: 40,
+  },
+  {
+    id: "children",
+    kind: "text",
+    label: "Children",
+    icon: Baby,
+    required: false,
+    placeholder: "Number and ages only, no names",
+    maxLength: 40,
+  },
+  {
+    id: "apps_used",
+    kind: "multiselect",
+    label: "What apps do you use?",
+    icon: Smartphone,
+    required: false,
+    wide: true,
+    options: [
+      { value: "whatsapp", label: "WhatsApp" },
+      { value: "facebook", label: "Facebook" },
+      { value: "instagram", label: "Instagram" },
+      { value: "tiktok", label: "TikTok" },
+      { value: "youtube", label: "YouTube" },
+      { value: "snapchat", label: "Snapchat" },
+      { value: "discord", label: "Discord" },
+    ],
+    note: { placeholder: "Other apps", maxLength: 30 },
   },
   {
     id: "interests",
@@ -119,16 +319,27 @@ export const ONBOARDING_QUESTIONS: OnboardingQuestion[] = [
     required: false,
     wide: true,
     placeholder: "e.g. technology, travel, shopping",
-    maxLength: 300,
+    maxLength: 65,
   },
 ];
 
 export type OnboardingAnswers = Record<string, string | string[]>;
 export type ProfileFields = Partial<Record<NonNullable<BaseQuestion["profileField"]>, string>>;
 
+/** The form field name of a question's note. */
+export function noteFieldName(question: OnboardingQuestion): string {
+  return `${question.id}_note`;
+}
+
 function readAnswer(question: OnboardingQuestion, formData: FormData): string | string[] | null {
+  const note = String(formData.get(noteFieldName(question)) ?? "").trim();
   switch (question.kind) {
     case "select": {
+      const value = String(formData.get(question.id) ?? "").trim();
+      if (value && note) return `${value} (${note})`;
+      return value || note || null;
+    }
+    case "text": {
       const value = String(formData.get(question.id) ?? "").trim();
       return value || null;
     }
@@ -141,6 +352,7 @@ function readAnswer(question: OnboardingQuestion, formData: FormData): string | 
     }
     case "multiselect": {
       const values = formData.getAll(question.id).map(String);
+      if (note) values.push(note);
       return values.length ? values : null;
     }
   }
