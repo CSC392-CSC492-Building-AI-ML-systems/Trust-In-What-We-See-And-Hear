@@ -66,7 +66,6 @@ CONSENT_UNUSABLE = (
         error_responses(
             status.HTTP_409_CONFLICT,
             CONSENT_UNUSABLE,
-            ("voice_not_ready", "The friend's voice is not ready to use."),
             ("scenario_incomplete", "The scenario has no `ask`; set one first."),
             ("call_context_invalid", "The scenario or profiles cannot be used for a call."),
         ),
@@ -84,6 +83,9 @@ async def start_call(
     Connect to the returned `ws_url` within a couple of minutes to take the
     call (voice-pipeline/PROTOCOL.md). After it ends, poll `GET /calls/{id}`
     until `status` is `completed` or `failed`.
+
+    The caller knows the user's own note about the friend and the user's
+    onboarding answers; nothing from the friend's profile is used.
 
     The consent is only marked used after the scenario, the consent and the
     call context have been checked, so those errors leave it usable.
@@ -114,8 +116,14 @@ async def start_call(
     if not consents:
         api_error(status.HTTP_409_CONFLICT, *CONSENT_UNUSABLE)
     consent = consents[0]
+    # The target is the current user (the consent's requester), so only their
+    # own onboarding answers are read; the persona's are never used.
+    profiles = await supabase_db.select(
+        "users", {"id": f"eq.{user.user_id}"}, "onboarding_answers"
+    )
+    target_answers = profiles[0]["onboarding_answers"] if profiles else None
     try:
-        context = build_context(consent, scenario)
+        context = build_context(consent, scenario, target_answers)
     except CallContextError as exc:
         api_error(status.HTTP_409_CONFLICT, exc.code, exc.message)
 

@@ -74,7 +74,10 @@ to `in_progress` with `started_at`, and answers:
 - `context`: the call context from `backend/app/modules/calls/context.py`
   (example: `sample_call_context.json`).
 - `voice_url`: a signed Supabase Storage link to the persona's
-  `voices.sample_storage_path`, valid for at least 60 seconds. It must be
+  `voices.sample_storage_path`, valid for at least 60 seconds, or `null` when
+  the persona has no usable voice (never recorded, uploading, failed or
+  deleted). With `null` the pipeline uses its default voice,
+  `voices/default.wav`. It must be
   `https` (plain `http` is accepted only from `localhost`, for a local
   Supabase) and a WAV of at most 25 MB (the upload endpoint already makes mono
   WAV). The pipeline downloads it once, deletes its copy when the voice is
@@ -190,10 +193,6 @@ from the internet over `https` for this to work. Without
 
 ## Still open
 
-- `scenario.ask` comes from `scam_scenarios.ask` (migration 0005). `details`
-  holds the call recipient's own note about the friend, if they wrote one
-  (`friendships`, migration 0005). Whose onboarding answers may also go
-  there is not decided.
 - Whether to add a `scoring` status between `in_progress` and `completed`.
   Not needed for the flow above.
 

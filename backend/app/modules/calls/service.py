@@ -18,6 +18,7 @@ AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
 """
 
 import hashlib
+import json
 import logging
 import secrets
 from datetime import timedelta
@@ -48,14 +49,14 @@ CALL_CONSENT_COLUMNS = (
     # For the target's note about the persona (requester_id is the target).
     "friendship:friendships(requester_id,requester_notes,addressee_notes)"
 )
-# Shown to the caller as "- <key>: <note>"; at most 30 characters.
+# Shown to the caller as "- <key>: <value>"; keys at most 30 characters.
 TARGET_NOTES_KEY = "What they know about you"
 
 # Values of calls.failure_reason.
 TIMED_OUT = "timed_out"  # token never claimed in time, or no result arrived
 ENDED_BY_ERROR = "error"  # the pipeline ended the call with an error
 NOT_SCORED = "not_scored"  # the call ended but has no result
-VOICE_UNAVAILABLE = "voice_unavailable"  # the persona's voice was gone at claim time
+VOICE_UNAVAILABLE = "voice_unavailable"  # persona gone, or their voice link failed, at claim
 
 FINISHED_STATUSES = frozenset({"completed", "failed", "canceled"})
 
@@ -90,15 +91,39 @@ def full_name(user: dict[str, Any]) -> str:
     return f"{user['first_name']} {user['last_name']}".strip()
 
 
+def onboarding_details(answers: Any) -> dict[str, str]:
+    """The target's onboarding answers as call-context details, all of them.
+
+    Details must be text, so a non-text answer is sent as its JSON (the
+    pipeline's prompt_safe removes the brackets and quotes, so
+    `["technology", "travel"]` reaches the caller as `technology, travel`).
+    Underscores in keys become spaces, since prompt_safe removes them too.
+    CallContext then applies its limits (8 details, keys 30 and values 100
+    characters).
+    """
+    if not isinstance(answers, dict):
+        return {}
+    return {
+        key.replace("_", " "): value if isinstance(value, str) else json.dumps(value)
+        for key, value in answers.items()
+        if value is not None
+    }
+
+
 def build_context(
-    consent: dict[str, Any], scenario: dict[str, Any]
+    consent: dict[str, Any],
+    scenario: dict[str, Any],
+    target_answers: Any = None,
 ) -> CallContext:
     """The validated call context for a consent row (CALL_CONSENT_COLUMNS) and scenario row.
 
-    `details` holds only the target's own note about the persona (friends'
-    notes), so the caller knows what the target knows about them. The note is
-    written by the person being called, never by the persona. Onboarding
-    answers are not used: whose may be used is not decided (FOLLOW_UPS.md).
+    `details` holds only facts from the person being called (the target),
+    never from the persona:
+
+    - the target's own note about the persona (friends' notes), so the caller
+      knows what the target knows about them;
+    - all of the target's own onboarding answers (`target_answers`,
+      `users.onboarding_answers`; see `onboarding_details`).
     """
     if not scenario.get("ask"):
         raise CallContextError(
@@ -112,6 +137,7 @@ def build_context(
         note = own_notes(friendship, consent["requester_id"])
         if note:
             details[TARGET_NOTES_KEY] = note
+    details.update(onboarding_details(target_answers))
     data = {
         "persona": {"name": full_name(consent["consenter"]), "relationship": "friend"},
         "target": {"name": full_name(target), "called_as": target["first_name"]},

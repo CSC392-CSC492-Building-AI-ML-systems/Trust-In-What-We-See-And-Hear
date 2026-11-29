@@ -256,6 +256,8 @@ def test_the_archive_has_the_code_and_no_environments():
     ("backend/app/.env", False),
     ("backend/app/.env.local", False),
     ("voice-pipeline/me.wav", False),
+    ("voice-pipeline/voices/default.wav", True),
+    ("voice-pipeline/voices/other.wav", False),
     ("voice-pipeline/notes/Recording.M4A", False),
 ])
 def test_secrets_and_recordings_are_never_uploaded(name, kept):

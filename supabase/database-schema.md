@@ -66,8 +66,9 @@ On a simulated call, `user_id` is Alex (who receives the call) and `persona_user
 being impersonated).
 
 Before starting a simulated call, the backend must check that the consent is `accepted`, unused
-and not expired, that the two users are still friends, and that Sam's voice is `ready`, then mark
-the consent used. `use_consent` in `backend/app/modules/consents/service.py` does all of this.
+and not expired, and that the two users are still friends, then mark the consent used.
+`use_consent` in `backend/app/modules/consents/service.py` does all of this. If Sam's voice is not
+`ready`, the call uses the voice pipeline's default voice.
 
 ---
 
@@ -500,7 +501,7 @@ the frontend calls Supabase Auth directly, which writes `auth.users`.
 | `POST AcceptConsent` | `scam_consents`, `friendships` | `scam_consents` (consenter only; sets `expires_at`) |
 | `POST DeclineConsent` | `scam_consents` | `scam_consents` (consenter only) |
 | `GET getConsents` | `scam_consents`, `users` (safe fields) | – |
-| `POST StartCall` | `scam_scenarios`, `scam_consents`, `users` (names), `voices`, `friendships` (the user's note) | `scam_consents` (`used_at`), `calls` |
+| `POST StartCall` | `scam_scenarios`, `scam_consents`, `users` (names; the user's own `onboarding_answers`), `voices`, `friendships` (the user's note) | `scam_consents` (`used_at`), `calls` |
 | `GET GetCallHistory` | `calls`, `call_results` (score/outcome) | `calls` (fails stale calls) |
 | `GET GetCallDetails` | `calls`, `call_results` | `calls` (fails stale calls) |
 | `PUT uploadVoiceSample` | `voices` | Storage, `voices` |

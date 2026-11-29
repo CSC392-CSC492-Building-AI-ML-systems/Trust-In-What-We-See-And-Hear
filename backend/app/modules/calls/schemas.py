@@ -90,7 +90,12 @@ class CallClaim(RequestModel):
 
 class CallSetupResponse(BaseModel):
     context: dict = Field(description="The call context (app/modules/calls/context.py).")
-    voice_url: str = Field(description="Signed https link to the persona's WAV sample.")
+    voice_url: str | None = Field(
+        description=(
+            "Signed https link to the persona's WAV sample, or null when they have "
+            "no usable voice: the pipeline then uses its default voice."
+        )
+    )
     max_duration_seconds: int
 
 

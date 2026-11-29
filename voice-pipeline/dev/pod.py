@@ -60,6 +60,7 @@ MIN_CUDA = "12.8"  # the image needs a host with CUDA 12.8 or newer
 UPLOAD = ["voice-pipeline", "backend/app"]  # the pipeline reads backend/app's call context rules
 SKIP_DIRS = {".venv", "venv", "__pycache__", ".pytest_cache", "node_modules", ".mypy_cache"}
 SKIP_SUFFIXES = (".wav", ".mp3", ".m4a", ".flac", ".ogg", ".webm", ".aac")
+DEFAULT_VOICE = "voice-pipeline/voices/default.wav"  # the one recording that is uploaded
 GONE = ("TERMINATED", "EXITED")  # statuses of a pod that is not running or starting
 
 # What each voice engine needs: GPU memory (GB) and container disk (GB).
@@ -352,7 +353,10 @@ def candidates(api: RunPod, need_gb: int, max_price: float, community: bool) -> 
 
 def never_upload(relative: str) -> bool:
     """Files that stay on this computer even if git does not ignore them:
-    credentials and recordings (the voice goes up separately)."""
+    credentials and recordings (the voice goes up separately), except the
+    default voice."""
+    if relative == DEFAULT_VOICE:
+        return False
     name = relative.rsplit("/", 1)[-1].lower()
     return name.startswith(".env") or name.endswith(SKIP_SUFFIXES)
 

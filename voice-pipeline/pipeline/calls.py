@@ -2,7 +2,7 @@
 
 A client connects with a call ID and a token. The pipeline turns those into
 a CallSetup: the call context, where the persona's voice recording is, and
-the time limit.
+the time limit. A persona with no usable recording gets DEFAULT_VOICE.
 
 When the call is over, the pipeline hands back a CallReport: how it ended and
 its score.
@@ -46,6 +46,8 @@ import httpx
 
 SAMPLE_CONTEXT = (Path(__file__).resolve().parents[2]
                   / "backend/app/modules/calls/sample_call_context.json")
+# For a persona who has not recorded a voice (voices/README.md).
+DEFAULT_VOICE = Path(__file__).resolve().parents[1] / "voices/default.wav"
 MAX_VOICE_BYTES = 25 * 1024 * 1024
 log = logging.getLogger("pipeline.calls")
 
@@ -204,7 +206,8 @@ class BackendCalls:
             raise CallsUnavailable(f"the backend answered {response.status_code}")
         try:
             body = response.json()
-            return CallSetup(body["context"], str(body["voice_url"]),
+            voice = body["voice_url"]  # null: the persona has no usable voice
+            return CallSetup(body["context"], str(DEFAULT_VOICE if voice is None else voice),
                              float(body["max_duration_seconds"]))
         except (ValueError, TypeError, KeyError) as e:
             raise CallsUnavailable("the backend's answer was not understood") from e
