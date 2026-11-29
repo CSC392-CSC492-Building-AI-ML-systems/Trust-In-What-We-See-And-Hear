@@ -4,7 +4,8 @@ One WebSocket is one call. The browser streams the microphone continuously
 (hands-free) and receives the caller's speech as audio chunks with their text.
 
 Status: draft. `mock_server.py` implements this without a GPU, so the
-frontend can build against it. The real server will send the same messages.
+frontend can build against it. The real server (`pipeline/`) sends the same
+messages. Items marked **TBD** are not settled.
 
 ## Connecting
 
@@ -13,8 +14,7 @@ ws://<host>/ws/calls/<call_id>?token=<token>
 ```
 
 - `POST /api/v1/calls` returns this whole address as `ws_url`, next to the
-  call's `id`. Connect to it as given. (Proposed in [BACKEND.md](BACKEND.md);
-  the backend endpoint is still a stub.)
+  call's `id`. Connect to it as given. (See [BACKEND.md](BACKEND.md), section 1.)
 - The token works once and expires if unused for 2 minutes. It goes in the
   query string because browsers cannot set headers on a WebSocket.
 - A missing or invalid token closes the socket with code `4401`.
@@ -54,7 +54,9 @@ line is turn 1.
 `call_ended.reason` is one of:
 
 - `hangup`: the client sent `hangup`
-- `time_limit`: the scenario's `max_duration_seconds` ran out
+- `time_limit`: the scenario's `max_duration_seconds` ran out. The real
+  server also sends this if `answered` has not arrived 60 seconds after
+  `ready`, so an unanswered call does not hold a line. The mock waits forever.
 - `completed`: the caller ended the call (the scam reached its end). The
   real server sends this after the client reports the last turn as `played`,
   so the caller's last line is heard. The mock sends it straight away.
@@ -129,10 +131,11 @@ not keep transcripts, so this is the only place it can be done). The client
 uploads nothing. After `call_ended` it polls `GET /api/v1/calls/<call_id>`
 until `status` is `completed` or `failed`, which takes a few seconds.
 
-The real scoring is not built yet. The mock serves this endpoint itself with
-canned results, so the result screen can be built now. The fields are the
-ones in the database's `call_results` table (proposed in
-[BACKEND.md](BACKEND.md)):
+The mock serves this endpoint itself with canned results, so the result
+screen can be built now. The real pipeline scores the call with its LLM, and
+the backend serves what it stores. The fields are the
+ones in the database's `call_results` table (see
+[BACKEND.md](BACKEND.md), section 4):
 
 ```json
 {
@@ -154,10 +157,13 @@ ones in the database's `call_results` table (proposed in
 
 - `status`: `queued` until the client connects, `in_progress` during the
   call and while it is being scored, then `completed`. `failed` means there
-  will be no result. `summary` is `null` until `completed`.
+  will be no result, and `failure_reason` says why (`timed_out`, `error`,
+  `not_scored` or `voice_unavailable`). `summary` is `null` until
+  `completed`.
 - `outcome`: `recognized_scam`, `partially_complied`, `fully_complied`, or
   `inconclusive` (the call was too short to judge).
-- `score`: 0 to 100, higher means the user handled the call better.
+- `score`: 0 to 100, higher means the user handled the call better. It is
+  `null` for `inconclusive`, where a score would mean nothing.
 - An unknown call ID gets a 404.
 
 In the mock, the result is picked by how many times the user spoke (0, 1 or
@@ -168,8 +174,6 @@ backend's other fields (`consent_id`, `scenario_id`).
 
 ## Not decided yet
 
-- The backend has not agreed to BACKEND.md yet, so `ws_url` and the result
-  fields can still change.
 - Whether caller audio moves from WAV-per-message to raw binary PCM later
   (smaller, and playback can start sooner).
 - Interruption.

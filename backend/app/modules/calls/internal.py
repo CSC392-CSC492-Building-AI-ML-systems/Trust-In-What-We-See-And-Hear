@@ -8,7 +8,7 @@ AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
 
 import hmac
 import logging
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, NoReturn
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, Security, status
@@ -84,7 +84,7 @@ CALL_NOT_FOUND = ("call_not_found", "No call has this ID.")
         error_responses(status.HTTP_404_NOT_FOUND, CALL_NOT_FOUND),
         error_responses(
             status.HTTP_409_CONFLICT,
-            ("voice_unavailable", "The persona's voice is gone; the call is now `failed`."),
+            ("voice_unavailable", "The persona deleted their account; the call is now `failed`."),
         ),
     ),
 )
@@ -104,7 +104,7 @@ async def claim_call(
     calls = await supabase_db.select(
         "calls",
         {"id": f"eq.{id}"},
-        "id,persona_user_id,call_context,max_duration_seconds",
+        "id,persona_user_id,is_test,call_context,max_duration_seconds",
     )
     if not calls:
         api_error(status.HTTP_404_NOT_FOUND, *CALL_NOT_FOUND)
@@ -134,18 +134,23 @@ async def claim_call(
             "The token is wrong, expired or already used.",
         )
 
-    try:
-        voice_url = await _voice_url(call, supabase_db, storage, settings)
-    except Exception:
-        await _fail(supabase_db, id, VOICE_UNAVAILABLE)
-        raise
-    if voice_url is None or not isinstance(call["call_context"], dict):
+    # A persona who deleted their account is gone along with their consent.
+    # A test-friend call never had a persona.
+    persona_gone = call["persona_user_id"] is None and not call["is_test"]
+    if persona_gone or not isinstance(call["call_context"], dict):
         await _fail(supabase_db, id, VOICE_UNAVAILABLE)
         api_error(
             status.HTTP_409_CONFLICT,
             "voice_unavailable",
             "The persona's voice is no longer available.",
         )
+    voice_url = None  # the test friend speaks in the default voice
+    if not call["is_test"]:
+        try:
+            voice_url = await _voice_url(call["persona_user_id"], supabase_db, storage, settings)
+        except Exception:
+            await _fail(supabase_db, id, VOICE_UNAVAILABLE)
+            raise
     return CallSetupResponse(
         context=call["call_context"],
         voice_url=voice_url,
@@ -210,15 +215,16 @@ async def report_call_result(id: UUID, payload: CallReport, supabase_db: Supabas
 
 
 async def _voice_url(
-    call: dict[str, Any],
+    persona_id: str,
     supabase_db: SupabaseDatabase,
     storage: SupabaseStorage,
     settings: Settings,
 ) -> str | None:
-    """A signed link to the persona's sample, or None if their voice is gone."""
-    persona_id = call["persona_user_id"]
-    if persona_id is None:  # the persona deleted their account
-        return None
+    """A signed link to the persona's sample, or None for the default voice.
+
+    None when the persona has no usable voice: never recorded, still
+    uploading, failed or deleted.
+    """
     voices = await supabase_db.select(
         "voices", {"user_id": f"eq.{persona_id}"}, "status,sample_storage_path"
     )
@@ -228,11 +234,22 @@ async def _voice_url(
         or not voices[0]["sample_storage_path"]
     ):
         return None
-    return await storage.signed_url(
+    link = await storage.signed_url(
         settings.voice_samples_bucket,
         voices[0]["sample_storage_path"],
         settings.call_voice_url_valid_seconds,
     )
+    return pipeline_link(link, settings.pipeline_supabase_url)
+
+
+def pipeline_link(link: str, pipeline_supabase_url: str | None) -> str:
+    """The Storage link with Supabase's address as the pipeline reaches it."""
+    if not pipeline_supabase_url:
+        return link
+    path = link.find("/storage/v1/")
+    if path < 0:
+        return link
+    return pipeline_supabase_url.rstrip("/") + link[path:]
 
 
 async def _fail(supabase_db: SupabaseDatabase, call_id: UUID, reason: str) -> None:

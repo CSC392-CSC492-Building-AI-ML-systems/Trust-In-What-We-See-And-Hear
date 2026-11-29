@@ -22,8 +22,9 @@ and the tables only store the storage path.
 |---|---|---|
 | `auth.users` | Managed by Supabase Auth (email, password hash) | None (Supabase Auth on the client) |
 | `users` | App-level profile for each user (name, ID verification, onboarding answers) | `finishOnboarding`, `VerifyUser`, `getUserInfo`, `editUserInfo` |
+| `identity_verifications` | Each identity verification session started with Didit, and its status | `VerifyUser`, `getVerification` |
 | `friendships` | Friend requests and accepted friendships between two users | `sendFriendRequest`, `acceptFriendRequest`, `declineFriendRequest`, `getFriendsList`, `removeFriend` |
-| `voices` | Each user's own voice reference sample for Chatterbox | `uploadVoiceSample`, `getVoice`, `deleteVoice` |
+| `voices` | Each user's own voice reference sample for the voice pipeline | `uploadVoiceSample`, `getVoice`, `deleteVoice` |
 | `scam_consents` | Time-limited permission from a friend to use their profile and voice | `RequestConsent`, `AcceptConsent`, `DeclineConsent`, `getConsents` |
 | `scam_scenarios` | Built-in and user-created scam scripts the AI pipeline uses | `addScenario`, `removeScenario`, `UpdateScenario` |
 | `calls` | One row per simulated scam call | `GetCallHistory`, `GetCallDetails` |
@@ -34,6 +35,7 @@ and the tables only store the storage path.
 ```mermaid
 erDiagram
     auth_users ||--|| users : "has"
+    users ||--o{ identity_verifications : "verifies with"
     users ||--o{ friendships : "sends request"
     users ||--o{ friendships : "receives request"
     users ||--o| voices : "has voice"
@@ -64,8 +66,9 @@ On a simulated call, `user_id` is Alex (who receives the call) and `persona_user
 being impersonated).
 
 Before starting a simulated call, the backend must check that the consent is `accepted`, unused
-and not expired, that the two users are still friends, and that Sam's voice is `ready`, then mark
-the consent used. `use_consent` in `backend/app/modules/consents/service.py` does all of this.
+and not expired, and that the two users are still friends, then mark the consent used.
+`use_consent` in `backend/app/modules/consents/service.py` does all of this. If Sam's voice is not
+`ready`, the call uses the voice pipeline's default voice.
 
 ---
 
@@ -140,7 +143,40 @@ Notes:
 - There is no "onboarding completed" column: the row only exists once onboarding is finished, so
   `created_at` is when it finished. Removing onboarding answers through `editUserInfo` sets
   `onboarding_answers` to null but keeps the row, so the user is not sent back through onboarding.
-- ID documents are not stored here. `verified_at` only records that verification passed.
+- ID documents are not stored here. `verified_at` only records that verification passed. It is set
+  when the backend sees a Didit session is `approved` (`identity_verifications`).
+
+### `identity_verifications` (VerifyUser, getVerification)
+
+One row per verification session the backend starts with Didit (migration `0006`). The user
+verifies on Didit's page (ID document, selfie, liveness); the backend only follows the session's
+status, read from Didit's API. Names, dates of birth, document numbers and images stay with Didit
+and are never copied here.
+
+```sql
+create table public.identity_verifications (
+  id                  uuid primary key default gen_random_uuid(),
+  user_id             uuid not null references public.users(id) on delete cascade,
+  provider_session_id text unique not null,  -- Didit's session_id
+  -- Didit's status in snake case, e.g. 'Not Started' is stored as 'not_started'.
+  -- 'kyc_expired' is allowed because Didit has it, but is only seen once the
+  -- webhook is added (see backend/app/modules/verification/README.md).
+  status              text not null check (status in (
+    'not_started', 'in_progress', 'in_review', 'awaiting_user', 'resubmitted',
+    'approved', 'declined', 'expired', 'abandoned', 'kyc_expired'
+  )),
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now()
+);
+create index identity_verifications_user_created_idx
+  on public.identity_verifications (user_id, created_at desc);
+```
+
+- Starting again before finishing reuses the session: Didit hands back the user's unfinished one,
+  so a user has a new row only after a session ends without approval.
+- `status` is a `text` check, not an enum, so a status Didit adds later needs only a new migration
+  that widens the check.
+- RLS is on with no policies: only the backend reads or writes it.
 
 ### `friendships`
 
@@ -177,10 +213,10 @@ create index friendships_addressee_id_idx on public.friendships(addressee_id);
 
 ### `voices` (uploadVoiceSample)
 
-One voice per user. Chatterbox is pretrained and clones a voice from a reference recording, so there
+One voice per user. The voice engines are pretrained and clone a voice from a reference recording, so there
 is no per-user training: the user uploads a reference sample of their own voice
 (`PUT /api/v1/users/me/voice`), and uploading again replaces it and deletes the old files. The
-backend checks the recording (15–60 seconds, not silent) and sets `status` to `ready` as soon as it
+backend tidies the recording (silence at the ends cut, long pauses shortened, at most 30 seconds kept, leveled) and checks it (at most 60 seconds as recorded, at least 10 seconds of speech, not silent) and sets `status` to `ready` as soon as it
 is saved, since the voice pipeline reads the sample directly when a call starts. `uploaded` and
 `training` are not used for now, and nothing is derived from the sample, so `model_storage_path`
 stays null. Only the owner's own voice is ever uploaded. Friends get access through
@@ -268,7 +304,9 @@ create index scam_scenarios_created_by_idx on public.scam_scenarios(created_by);
 ### `calls` (GetCallHistory, GetCallDetails)
 
 `consent_id`, `persona_user_id` and `scenario_id` are nullable so that call history survives when
-those rows are deleted. The backend requires all three when it creates a call.
+those rows are deleted. The backend requires all three when it creates a call. A test-friend call
+(`is_test`, migration 0007) still needs `scenario_id`, but has no `persona_user_id` and no
+`consent_id`: a made-up friend in the default voice, for a user with no friends yet.
 
 A call is `queued` when created, `in_progress` once the voice pipeline claims it with the one-time
 token, then `completed` when the pipeline reports a result, or `failed`. A call never claimed before
@@ -296,7 +334,11 @@ create table public.calls (
   claim_token_hash      text,                     -- SHA-256 of the one-time token in ws_url; cleared when claimed
   claim_expires_at      timestamptz,
   call_context          jsonb,                    -- validated call context; cleared once the pipeline has it
-  max_duration_seconds  int check (max_duration_seconds > 0)
+  max_duration_seconds  int check (max_duration_seconds > 0),
+  -- migration 0007: a test-friend call has no persona and uses no consent
+  is_test               boolean not null default false,
+  constraint calls_test_has_no_persona
+    check (not is_test or (persona_user_id is null and consent_id is null))
 );
 
 create index calls_user_id_created_at_idx on public.calls(user_id, created_at desc);
@@ -325,7 +367,7 @@ create table public.call_results (
 
 ### `updated_at` trigger
 
-`users`, `voices` and `scam_scenarios` have an `updated_at` column. A trigger sets it on every
+`users`, `identity_verifications`, `voices` and `scam_scenarios` have an `updated_at` column. A trigger sets it on every
 update, so the backend never has to.
 
 ```sql
@@ -398,6 +440,9 @@ create policy "read scenarios" on public.scam_scenarios
   using ((created_by is null and is_active) or created_by = auth.uid());
 ```
 
+`identity_verifications` (migration `0006`) has RLS on and no policies, so clients cannot read or
+write it at all; `GET /users/me/verification` returns the user's own status through the backend.
+
 Friends cannot read each other's `users` rows through RLS, because policies apply to whole rows and
 would expose onboarding answers. `getFriendsList` returns only the safe fields
 through the backend.
@@ -436,7 +481,7 @@ minutes (a newer one may belong to an upload still saving its record).
   (`DELETE /api/v1/users/me/voice`, which deletes the files, then the row, then older leftovers;
   it can be repeated until it succeeds). A file left by a failed request is deleted on the user's
   next upload or delete. **TBD:** a scheduled sweep for users who never come back. The sample is
-  needed for every call, since Chatterbox clones from it each time.
+  needed for every call, since the voice engines clone from it each time.
 
 ---
 
@@ -447,7 +492,8 @@ the frontend calls Supabase Auth directly, which writes `auth.users`.
 
 | Endpoint | Reads | Writes |
 |---|---|---|
-| `POST VerifyUser` | `users` | `users.verified_at` |
+| `POST VerifyUser` | `users`, `identity_verifications` | `identity_verifications`, `users.verified_at` (when Didit reports an unfinished session was approved) |
+| `GET getVerification` | `users`, `identity_verifications` | `identity_verifications`, `users.verified_at` (when Didit reports a new status) |
 | `POST finishOnboarding` | `users` | `users` (creates the row: `username`, `first_name`/`last_name` copied from Supabase `user_metadata`, privacy policy acceptance, `onboarding_answers`) |
 | `GET getUserInfo` | `users`, `voices` | – |
 | `PUT editUserInfo` | `users` | `users` (not `verified_at`) |
@@ -461,7 +507,7 @@ the frontend calls Supabase Auth directly, which writes `auth.users`.
 | `POST AcceptConsent` | `scam_consents`, `friendships` | `scam_consents` (consenter only; sets `expires_at`) |
 | `POST DeclineConsent` | `scam_consents` | `scam_consents` (consenter only) |
 | `GET getConsents` | `scam_consents`, `users` (safe fields) | – |
-| `POST StartCall` | `scam_scenarios`, `scam_consents`, `users` (names), `voices`, `friendships` (the user's note) | `scam_consents` (`used_at`), `calls` |
+| `POST StartCall` | `scam_scenarios`, `scam_consents`, `users` (names; the user's own `onboarding_answers`), `voices`, `friendships` (the user's note) | `scam_consents` (`used_at`), `calls` |
 | `GET GetCallHistory` | `calls`, `call_results` (score/outcome) | `calls` (fails stale calls) |
 | `GET GetCallDetails` | `calls`, `call_results` | `calls` (fails stale calls) |
 | `PUT uploadVoiceSample` | `voices` | Storage, `voices` |
