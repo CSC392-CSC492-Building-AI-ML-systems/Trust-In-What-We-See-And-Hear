@@ -304,9 +304,9 @@ create index scam_scenarios_created_by_idx on public.scam_scenarios(created_by);
 ### `calls` (GetCallHistory, GetCallDetails)
 
 `consent_id`, `persona_user_id` and `scenario_id` are nullable so that call history survives when
-those rows are deleted. The backend requires all three when it creates a call, except for a
-test-friend call (`is_test`, migration 0007): a made-up friend in the default voice, with no
-persona and no consent, for a user with no friends yet.
+those rows are deleted. The backend requires all three when it creates a call. A test-friend call
+(`is_test`, migration 0007) still needs `scenario_id`, but has no `persona_user_id` and no
+`consent_id`: a made-up friend in the default voice, for a user with no friends yet.
 
 A call is `queued` when created, `in_progress` once the voice pipeline claims it with the one-time
 token, then `completed` when the pipeline reports a result, or `failed`. A call never claimed before

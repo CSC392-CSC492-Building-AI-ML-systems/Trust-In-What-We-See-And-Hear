@@ -36,7 +36,7 @@ class CallCreate(RequestModel):
     @model_validator(mode="after")
     def one_caller(self) -> "CallCreate":
         if self.test_friend == (self.consent_id is not None):
-            raise ValueError("Send either `consent_id` or `test_friend: true`, not both.")
+            raise ValueError("Send exactly one of `consent_id` and `test_friend: true`.")
         return self
 
 
