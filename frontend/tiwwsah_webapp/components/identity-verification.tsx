@@ -93,7 +93,9 @@ export function IdentityVerification() {
       const body = await apiError(response);
       const code = body?.detail?.code;
       if (code === "profile_not_found") {
-        router.replace("/onboarding");
+    
+    // move to privacy instead of onboarding form
+    router.replace("/onboarding/privacy");
         return;
       }
       if (code === "already_verified" || code === "verification_in_review") {
