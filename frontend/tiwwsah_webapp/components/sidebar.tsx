@@ -113,7 +113,7 @@ export function Sidebar() {
             </Link>
             <button className="account-sign-out" type="button" aria-label="Sign out" title="Sign out" onClick={handleSignOut} disabled={isSigningOut}>
               <LogOut aria-hidden="true" />
-              <span>{isSigningOut ? "Signing out…" : "Sign out"}</span>
+              <span>Sign out</span>
             </button>
           </div>
         </div>

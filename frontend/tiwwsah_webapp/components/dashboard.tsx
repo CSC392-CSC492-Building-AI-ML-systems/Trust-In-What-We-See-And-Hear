@@ -11,7 +11,6 @@ import {
   Clock3,
   Flame,
   History,
-  LoaderCircle,
   Mic2,
   PhoneCall,
   ShieldCheck,
@@ -35,6 +34,7 @@ type CallItem = {
   created_at: string;
   ended_at: string | null;
   duration_seconds: number | null;
+  is_test: boolean;
 };
 type CallDetail = CallItem & {
   summary: { red_flags_missed: string[] } | null;
@@ -90,13 +90,34 @@ function practiceStreak(calls: CallItem[]) {
   return streak;
 }
 
-function scorePoints(scores: number[]) {
-  if (!scores.length) return "";
-  return scores.map((score, index) => {
-    const x = scores.length === 1 ? 250 : 18 + index * (464 / (scores.length - 1));
-    const y = 125 - score * 1.05;
-    return `${x},${y}`;
-  }).join(" ");
+function scoreCoordinates(scores: number[]) {
+  return scores.map((score, index) => ({
+    x: scores.length === 1 ? 260 : 42 + index * (438 / (scores.length - 1)),
+    y: 125 - score * 1.05,
+  }));
+}
+
+function DashboardSkeleton() {
+  return <section className="page dashboard-page dashboard-skeleton" role="status" aria-label="Loading dashboard" aria-busy="true">
+    <header className="dashboard-hero dashboard-skeleton-hero" aria-hidden="true">
+      <div><span className="skeleton-block skeleton-eyebrow" /><span className="skeleton-block skeleton-title" /><span className="skeleton-block skeleton-copy" /></div>
+      <div className="dashboard-hero-action"><span className="skeleton-block skeleton-action-title" /><span className="skeleton-block skeleton-action-button" /><span className="skeleton-block skeleton-action-copy" /></div>
+    </header>
+
+    <div className="dashboard-stats" aria-hidden="true">{Array.from({ length: 4 }, (_, index) => <article key={index}>
+      <span className="skeleton-block skeleton-stat-icon" /><div><span className="skeleton-block skeleton-stat-label" /><span className="skeleton-block skeleton-stat-value" /></div>
+    </article>)}</div>
+
+    <div className="dashboard-main-grid" aria-hidden="true">
+      <section className="dashboard-card dashboard-performance"><span className="skeleton-block skeleton-card-kicker" /><span className="skeleton-block skeleton-card-title" /><div className="skeleton-chart"><span /><span /><span /><span /></div></section>
+      <section className="dashboard-card dashboard-attention"><span className="skeleton-block skeleton-card-kicker" /><span className="skeleton-block skeleton-card-title" /><div className="skeleton-attention-list">{Array.from({ length: 3 }, (_, index) => <span className="skeleton-block" key={index} />)}</div></section>
+    </div>
+
+    <div className="dashboard-lower-grid" aria-hidden="true"><section className="dashboard-card dashboard-recent">
+      <span className="skeleton-block skeleton-card-kicker" /><span className="skeleton-block skeleton-card-title" />
+      <div className="skeleton-recent-list">{Array.from({ length: 3 }, (_, index) => <div key={index}><span className="skeleton-block skeleton-recent-icon" /><span><i className="skeleton-block" /><i className="skeleton-block" /></span><i className="skeleton-block skeleton-recent-score" /></div>)}</div>
+    </section></div>
+  </section>;
 }
 
 export function Dashboard() {
@@ -148,6 +169,7 @@ export function Dashboard() {
   const streak = practiceStreak(completed);
   const chartCalls = scored.slice(0, 7).reverse();
   const chartScores = chartCalls.map((call) => call.score ?? 0);
+  const chartCoordinates = scoreCoordinates(chartScores);
   const flagCounts = data?.missedFlags.reduce<Record<string, number>>((counts, flag) => {
     const key = flag.trim().toLowerCase();
     if (key) counts[key] = (counts[key] ?? 0) + 1;
@@ -157,7 +179,7 @@ export function Dashboard() {
   const recentCalls = data?.calls.slice(0, 3) ?? [];
 
   if (error) return <section className="page dashboard-page"><div className="dashboard-state dashboard-error"><AlertTriangle aria-hidden="true" /><h1>Unable to load dashboard</h1><p>{error}</p><button type="button" onClick={() => window.location.reload()}>Try again</button></div></section>;
-  if (!data) return <section className="page dashboard-page"><div className="dashboard-state"><LoaderCircle className="spin" aria-hidden="true" /><h1>Preparing your dashboard…</h1></div></section>;
+  if (!data) return <DashboardSkeleton />;
 
   const attention = [
     data.incomingFriends ? { icon: UsersRound, text: `${data.incomingFriends} incoming friend ${data.incomingFriends === 1 ? "request" : "requests"}`, href: "/friends" } : null,
@@ -185,12 +207,16 @@ export function Dashboard() {
 
     <div className="dashboard-main-grid">
       <section className="dashboard-card dashboard-performance">
-        <div className="dashboard-card-heading"><div><p className="eyebrow">Recent performance</p><h2>Your score trend</h2></div>{chartScores.length > 1 && <span className={chartScores.at(-1)! >= chartScores.at(-2)! ? "trend-up" : "trend-down"}>{chartScores.at(-1)! >= chartScores.at(-2)! ? "+" : ""}{chartScores.at(-1)! - chartScores.at(-2)!} pts</span>}</div>
+        <div className="dashboard-card-heading"><div><p className="eyebrow">Recent performance</p><h2>Call scores over time</h2><p className="dashboard-chart-description">Your last {chartScores.length || 0} scored {chartScores.length === 1 ? "call" : "calls"}, measured from 0 to 100.</p></div>{chartScores.length > 1 && <span className={chartScores.at(-1)! >= chartScores.at(-2)! ? "trend-up" : "trend-down"}>{chartScores.at(-1)! >= chartScores.at(-2)! ? "+" : ""}{chartScores.at(-1)! - chartScores.at(-2)!} pts</span>}</div>
         {chartScores.length ? <div className="dashboard-chart">
-          <svg viewBox="0 0 500 140" role="img" aria-label={`Recent scores: ${chartScores.join(", ")}`} preserveAspectRatio="none">
-            <line x1="18" y1="20" x2="482" y2="20" /><line x1="18" y1="72" x2="482" y2="72" /><line x1="18" y1="125" x2="482" y2="125" />
-            <polyline points={scorePoints(chartScores)} />
-            {chartScores.map((score, index) => { const [x, y] = scorePoints(chartScores).split(" ")[index].split(","); return <circle key={`${x}-${y}`} cx={x} cy={y} r="4" />; })}
+          <svg viewBox="0 0 500 145" role="img" aria-label={`Call scores from oldest to newest: ${chartScores.join(", ")} out of 100`}>
+            {[100, 75, 50, 25, 0].map((value) => { const y = 125 - value * 1.05; return <g className="dashboard-chart-grid" key={value}><text x="3" y={y + 3}>{value}</text><line x1="34" y1={y} x2="490" y2={y} /></g>; })}
+            <polyline points={chartCoordinates.map(({ x, y }) => `${x},${y}`).join(" ")} />
+            {chartCoordinates.map(({ x, y }, index) => <g className="dashboard-chart-point" key={chartCalls[index].id}>
+              <circle cx={x} cy={y} r="4" />
+              <text x={x} y={Math.max(12, y - 9)}>{chartScores[index]}</text>
+              <title>{`${formatDate(chartCalls[index].ended_at ?? chartCalls[index].created_at)}: ${chartScores[index]} out of 100`}</title>
+            </g>)}
           </svg>
           <div>{chartCalls.map((call) => <span key={call.id}>{formatDate(call.ended_at ?? call.created_at)}</span>)}</div>
         </div> : <div className="dashboard-chart-empty"><TrendingUp aria-hidden="true" /><p>Complete a scored call to begin tracking your progress.</p></div>}

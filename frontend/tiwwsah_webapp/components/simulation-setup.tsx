@@ -18,7 +18,7 @@ import {
   PhoneOff,
   Send,
   ShieldCheck,
-  Sparkles,
+  ScrollText,
   UserRound,
   UsersRound,
   Volume2,
@@ -64,15 +64,20 @@ type Consent = {
 type Page<T> = { items: T[]; limit: number; offset: number };
 type ApiError = { detail?: { code?: string; message?: string } };
 type ScenarioFilter = "preset" | "custom";
-type CallStartResponse = { id: string; ws_url: string };
+type CallStartResponse = { id: string; ws_url: string; is_test: boolean };
+type CallSummaryState = {
+  status: "queued" | "in_progress" | "completed" | "failed" | "canceled";
+  summary: unknown | null;
+};
 type TranscriptMessage = { id: string; speaker: "caller" | "user"; text: string };
 type LocalSpeechState = "idle" | "speaking" | "processing";
 type CallConnectionState = "connecting" | "connected" | "ending" | "ended" | "error";
 type PendingCall = Omit<ActiveCall, "id" | "wsUrl" | "startedAt"> & {
-  consentId: string;
   scenarioId: string;
-  personaUserId?: string;
-};
+} & (
+  | { testFriend: true; consentId?: never }
+  | { testFriend?: false; consentId: string }
+);
 type ServerMessage = {
   type: string;
   turn_id?: number;
@@ -85,15 +90,17 @@ type ServerMessage = {
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 const PAGE_SIZE = 100;
-const CALL_AMBIENCE_LEVEL = 0.024;
-// Stable UUID sentinels for the backend's future generic test-caller path.
-export const TEST_CALLER_USER_ID = "00000000-0000-0000-0000-000000000001";
-export const TEST_CALLER_CONSENT_ID = "00000000-0000-0000-0000-000000000002";
+const CALL_AMBIENCE_LEVEL = 0.015;
+const MINIMUM_SUMMARY_BUFFER_MS = 8_000;
+const SUMMARY_POLL_INTERVAL_MS = 1_500;
+const SUMMARY_WAIT_TIMEOUT_MS = 20_000;
+// Local selection value only. The backend receives `test_friend: true`, never this value.
+const TEST_FRIEND_SELECTION_ID = "test-friend";
 const TEST_CALLER: PublicUser = {
-  user_id: TEST_CALLER_USER_ID,
-  username: "john-doe",
-  first_name: "John",
-  last_name: "Doe",
+  user_id: TEST_FRIEND_SELECTION_ID,
+  username: "test-friend",
+  first_name: "River",
+  last_name: "",
   verified: true,
 };
 
@@ -247,10 +254,14 @@ function useCallConnection({
   const inputContextRef = useRef<AudioContext | null>(null);
   const outputContextRef = useRef<AudioContext | null>(null);
   const ambienceGainRef = useRef<GainNode | null>(null);
+  const schedulingRef = useRef<Promise<void>>(Promise.resolve());
   const playbackRef = useRef<Promise<void>>(Promise.resolve());
+  const nextPlaybackAtRef = useRef(0);
+  const queuedTurnRef = useRef<number | null>(null);
   const mutedRef = useRef(muted);
   const speakerRef = useRef(speakerEnabled);
   const endedRef = useRef(false);
+  const completionNotifiedRef = useRef(false);
   const speakingRef = useRef(false);
   const silentFramesRef = useRef(0);
   const onEndedRef = useRef(onEnded);
@@ -266,6 +277,12 @@ function useCallConnection({
     }
   }, [speakerEnabled]);
   useEffect(() => { onEndedRef.current = onEnded; }, [onEnded]);
+
+  const notifyEnded = useCallback((reason: string) => {
+    if (completionNotifiedRef.current) return;
+    completionNotifiedRef.current = true;
+    onEndedRef.current(reason);
+  }, []);
 
   useEffect(() => {
     if (call.initialError) return;
@@ -333,47 +350,57 @@ function useCallConnection({
       source.start();
     }
 
-    async function playChunk(encodedAudio: string) {
-      if (!speakerRef.current || disposed) return;
-      const outputContext = outputContextRef.current ?? new AudioContext();
-      outputContextRef.current = outputContext;
-      if (outputContext.state === "suspended") await outputContext.resume();
-      const buffer = await outputContext.decodeAudioData(decodeBase64(encodedAudio));
-      if (disposed || !speakerRef.current) return;
-      await new Promise<void>((resolve) => {
-        const source = outputContext.createBufferSource();
-        const clipHighPass = outputContext.createBiquadFilter();
-        const clipGain = outputContext.createGain();
-        source.buffer = buffer;
-        // A small scheduling lead gives Web Audio time to prepare the source,
-        // avoiding a discontinuity on the exact frame playback begins.
-        const startAt = outputContext.currentTime + 0.018;
-        const endAt = startAt + buffer.duration;
-        const fadeIn = Math.min(0.095, buffer.duration / 4);
-        const fadeOut = Math.min(0.28, buffer.duration / 4);
-        const curveSteps = 32;
-        const fadeInCurve = new Float32Array(curveSteps);
-        const fadeOutCurve = new Float32Array(curveSteps);
-        for (let index = 0; index < curveSteps; index += 1) {
-          const progress = index / (curveSteps - 1);
-          fadeInCurve[index] = Math.sin(progress * Math.PI / 2);
-          // Begin lowering the clip earlier and approach silence with a zero
-          // slope, so its noise floor does not visibly "snap" off at the end.
-          fadeOutCurve[index] = 1 - progress * progress * (3 - 2 * progress);
+    function queueChunk(encodedAudio: string, beginsTurn: boolean): Promise<void> {
+      if (!speakerRef.current || disposed) return Promise.resolve();
+
+      let resolvePlayback!: () => void;
+      let rejectPlayback!: (reason?: unknown) => void;
+      const playbackFinished = new Promise<void>((resolve, reject) => {
+        resolvePlayback = resolve;
+        rejectPlayback = reject;
+      });
+
+      const scheduled = schedulingRef.current.then(async () => {
+        if (!speakerRef.current || disposed) {
+          resolvePlayback();
+          return;
         }
-        clipHighPass.type = "highpass";
-        clipHighPass.frequency.value = 110;
-        clipHighPass.Q.value = 0.7;
-        clipGain.gain.setValueAtTime(0, startAt);
-        clipGain.gain.setValueCurveAtTime(fadeInCurve, startAt, fadeIn);
-        clipGain.gain.setValueAtTime(1, Math.max(startAt + fadeIn, endAt - fadeOut));
-        clipGain.gain.setValueCurveAtTime(fadeOutCurve, endAt - fadeOut, fadeOut);
-        source.connect(clipHighPass);
-        clipHighPass.connect(clipGain);
-        clipGain.connect(outputContext.destination);
-        source.onended = () => resolve();
+        const outputContext = outputContextRef.current ?? new AudioContext();
+        outputContextRef.current = outputContext;
+        if (outputContext.state === "suspended") await outputContext.resume();
+        const buffer = await outputContext.decodeAudioData(decodeBase64(encodedAudio));
+        if (disposed || !speakerRef.current) {
+          resolvePlayback();
+          return;
+        }
+
+        const source = outputContext.createBufferSource();
+        source.buffer = buffer;
+        // Drama streams a turn as several short audio chunks. Schedule each
+        // decoded chunk before the previous one ends, rather than waiting for
+        // an `ended` event that introduces a crack. Do not apply per-chunk
+        // fades: the chunks already form one continuous stream.
+        // Give only the first chunk of a turn enough lead time for the next
+        // chunks to arrive and decode. Without this small prebuffer, Drama's
+        // first chunk can finish before its second chunk is ready.
+        const earliestStart = outputContext.currentTime + (beginsTurn ? 0.18 : 0.012);
+        const continuousStart = !beginsTurn && nextPlaybackAtRef.current > 0
+          ? nextPlaybackAtRef.current
+          : earliestStart;
+        const startAt = Math.max(earliestStart, continuousStart);
+        const endAt = startAt + buffer.duration;
+        nextPlaybackAtRef.current = endAt;
+        source.connect(outputContext.destination);
+        source.onended = () => resolvePlayback();
         source.start(startAt);
       });
+
+      // Scheduling is serialized to preserve WebSocket chunk order, but it
+      // does not wait for playback to finish, allowing later chunks to be
+      // placed on the AudioContext timeline while this one is still playing.
+      schedulingRef.current = scheduled.catch(() => undefined);
+      scheduled.catch(rejectPlayback);
+      return playbackFinished;
     }
 
     async function startMicrophone() {
@@ -470,8 +497,11 @@ function useCallConnection({
         setLocalSpeechState("idle");
         if (message.text) addCallerText(message.turn_id, message.text);
         if (message.audio) {
+          const beginsTurn = queuedTurnRef.current !== message.turn_id;
+          queuedTurnRef.current = message.turn_id;
+          const chunkPlayback = queueChunk(message.audio, beginsTurn);
           playbackRef.current = playbackRef.current
-            .then(() => playChunk(message.audio!))
+            .then(() => chunkPlayback)
             .catch(() => setConnectionError("A caller audio segment could not be played."));
         }
         return;
@@ -488,7 +518,7 @@ function useCallConnection({
       if (message.type === "call_ended") {
         endedRef.current = true;
         setConnectionState("ended");
-        onEndedRef.current(message.reason ?? "completed");
+        notifyEnded(message.reason ?? "completed");
       }
     }
     function handleError() {
@@ -536,15 +566,15 @@ function useCallConnection({
       if (outputContextRef.current) void outputContextRef.current.close();
       ambienceGainRef.current = null;
     };
-  }, [call.id, call.initialError, call.wsUrl]);
+  }, [call.id, call.initialError, call.wsUrl, notifyEnded]);
 
   const hangUp = useCallback(() => {
     if (connectionState === "ending" || connectionState === "ended") return;
     setConnectionState("ending");
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "hangup" }));
-    else onEndedRef.current("hangup");
-  }, [connectionState]);
+    notifyEnded("hangup");
+  }, [connectionState, notifyEnded]);
 
   return { connectionState, connectionError, messages, microphoneStream, localSpeechState, hangUp };
 }
@@ -641,10 +671,45 @@ export function SimulationSetup() {
   const [speakerEnabled, setSpeakerEnabled] = useState(true);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
   const summaryRedirectTimerRef = useRef<number | null>(null);
+  const summaryWaitCancelledRef = useRef(false);
 
   useEffect(() => () => {
+    summaryWaitCancelledRef.current = true;
     if (summaryRedirectTimerRef.current !== null) window.clearTimeout(summaryRedirectTimerRef.current);
   }, []);
+
+  function summaryDelay(milliseconds: number) {
+    return new Promise<void>((resolve) => {
+      summaryRedirectTimerRef.current = window.setTimeout(() => {
+        summaryRedirectTimerRef.current = null;
+        resolve();
+      }, milliseconds);
+    });
+  }
+
+  async function waitForSummaryAndRedirect(callId: string) {
+    const waitStartedAt = Date.now();
+    await summaryDelay(MINIMUM_SUMMARY_BUFFER_MS);
+
+    while (!summaryWaitCancelledRef.current) {
+      try {
+        const response = await apiFetch(`${API_URL}/api/v1/calls/${callId}`, "GET");
+        const call = await readResponse<CallSummaryState>(response);
+        const summaryReady = call.status === "completed" && call.summary !== null;
+        const terminalWithoutSummary = call.status === "failed" || call.status === "canceled";
+        if (summaryReady || terminalWithoutSummary) break;
+      } catch {
+        // A transient polling failure should not interrupt the completion screen.
+      }
+
+      if (Date.now() - waitStartedAt >= SUMMARY_WAIT_TIMEOUT_MS) break;
+      await summaryDelay(SUMMARY_POLL_INTERVAL_MS);
+    }
+
+    if (summaryWaitCancelledRef.current) return;
+    endActiveCall();
+    router.push(`/history?call=${encodeURIComponent(callId)}`);
+  }
 
   const loadSetup = useCallback(async () => {
     if (!API_URL) throw new Error("NEXT_PUBLIC_API_URL is not configured.");
@@ -689,7 +754,7 @@ export function SimulationSetup() {
   const availableByFriend = new Map(availableConsents.map((consent) => [consent.user.user_id, consent]));
   const selectedScenario = scenarios.find((scenario) => scenario.id === selectedScenarioId);
   const selectedConsent = availableConsents.find((consent) => consent.id === selectedConsentId);
-  const isTestCallerSelected = selectedConsentId === TEST_CALLER_CONSENT_ID;
+  const isTestCallerSelected = selectedConsentId === TEST_FRIEND_SELECTION_ID;
   const selectedCaller = isTestCallerSelected ? TEST_CALLER : selectedConsent?.user;
   const isReadyToCall = Boolean(selectedScenario && selectedCaller);
 
@@ -715,10 +780,12 @@ export function SimulationSetup() {
     setIsStartingCall(true);
     setError("");
     try {
+      const caller = incomingCall.testFriend
+        ? { test_friend: true }
+        : { consent_id: incomingCall.consentId };
       const response = await apiFetch(`${API_URL}/api/v1/calls`, "POST", {
-        consent_id: incomingCall.consentId,
+        ...caller,
         scenario_id: incomingCall.scenarioId,
-        ...(incomingCall.personaUserId ? { persona_user_id: incomingCall.personaUserId } : {}),
       });
       const createdCall = await readResponse<CallStartResponse>(response);
       startCall({
@@ -731,7 +798,7 @@ export function SimulationSetup() {
       setIncomingCall(null);
     } catch (startError) {
       const message = startError instanceof Error ? startError.message : "Unable to start the simulation call.";
-      if (incomingCall.personaUserId === TEST_CALLER_USER_ID) {
+      if (incomingCall.testFriend) {
         startCall({
           id: `test-caller-${Date.now()}`,
           wsUrl: "",
@@ -754,12 +821,10 @@ export function SimulationSetup() {
     setIsMuted(false);
     setSpeakerEnabled(true);
     setSelectedConsentId("");
-    if (completedCallId && reason !== "hangup" && reason !== "error") {
+    if (completedCallId && reason !== "error") {
       setIsGeneratingSummary(true);
-      summaryRedirectTimerRef.current = window.setTimeout(() => {
-        endActiveCall();
-        router.push(`/history?call=${encodeURIComponent(completedCallId)}`);
-      }, 5_000);
+      summaryWaitCancelledRef.current = false;
+      void waitForSummaryAndRedirect(completedCallId);
       return;
     }
     endActiveCall();
@@ -834,12 +899,12 @@ export function SimulationSetup() {
                 </div>
                 {filteredScenarios.length ? <div className="scenario-grid">{filteredScenarios.map((scenario) => (
                   <button key={scenario.id} type="button" className={`scenario-option ${selectedScenarioId === scenario.id ? "scenario-option-selected" : ""}`} onClick={() => setSelectedScenarioId(scenario.id)} aria-pressed={selectedScenarioId === scenario.id}>
-                    <div className="scenario-option-top"><span className="scenario-type"><Sparkles aria-hidden="true" />{scenario.built_in ? "Preset" : "Custom"}</span><span className={`difficulty difficulty-${scenario.difficulty}`}>{scenario.difficulty}</span></div>
+                    <div className="scenario-option-top"><span className="scenario-type"><ScrollText aria-hidden="true" />{scenario.built_in ? "Preset" : "Custom"}</span><span className={`difficulty difficulty-${scenario.difficulty}`}>{scenario.difficulty}</span></div>
                     <h3>{scenario.title}</h3><p>{scenario.description}</p>
                     <div className="scenario-meta"><span>{categoryLabel(scenario.category)}</span><span>{Math.round(scenario.max_duration_seconds / 60)} min max</span></div>
                     <span className="scenario-check"><Check aria-hidden="true" /></span>
                   </button>
-                ))}</div> : <div className="simulation-inline-empty"><Sparkles aria-hidden="true" /><div><h3>No custom scenarios yet</h3><p>Your scenarios will appear here after you create them from the Scenarios tab.</p></div></div>}
+                ))}</div> : <div className="simulation-inline-empty"><ScrollText aria-hidden="true" /><div><h3>No custom scenarios yet</h3><p>Your scenarios will appear here after you create them from the Scenarios tab.</p></div></div>}
               </div>}
             </section>
 
@@ -867,10 +932,10 @@ export function SimulationSetup() {
                   })}</div> : <div className="simulation-inline-empty"><UsersRound aria-hidden="true" /><div><h3>No friends available</h3><p>Add friends from the Friends tab before requesting consent.</p></div></div>}
                 </div>
                 <div className="consent-column">
-                  <div className="consent-column-heading"><div><h3>Approved friends</h3><p>Choose an accepted consent or the generic test caller.</p></div><span>{availableConsents.length + 1}</span></div>
+                  <div className="consent-column-heading"><div><h3>Approved friends</h3><p>Choose an accepted consent or the test friend.</p></div><span>{availableConsents.length + 1}</span></div>
                   <div className="approved-consents">
-                    <button type="button" className={`approved-consent ${isTestCallerSelected ? "approved-consent-selected" : ""}`} onClick={() => setSelectedConsentId(TEST_CALLER_CONSENT_ID)} aria-pressed={isTestCallerSelected}>
-                      <div className="friend-avatar">JD</div><span><strong>John Doe</strong><small>Generic test voice</small><small>Always available · no consent required</small></span><span className="approved-check"><Check aria-hidden="true" /></span>
+                    <button type="button" className={`approved-consent ${isTestCallerSelected ? "approved-consent-selected" : ""}`} onClick={() => setSelectedConsentId(TEST_FRIEND_SELECTION_ID)} aria-pressed={isTestCallerSelected}>
+                      <div className="friend-avatar">R</div><span><strong>River</strong><small>Test friend · default voice</small><small>Always available · no consent required</small></span><span className="approved-check"><Check aria-hidden="true" /></span>
                     </button>
                     {availableConsents.map((consent) => (
                     <button key={consent.id} type="button" className={`approved-consent ${selectedConsentId === consent.id ? "approved-consent-selected" : ""}`} onClick={() => setSelectedConsentId(consent.id)} aria-pressed={selectedConsentId === consent.id}>
@@ -884,7 +949,7 @@ export function SimulationSetup() {
 
           <aside className="simulation-summary">
             <p className="eyebrow">Your setup</p><h2>Simulation summary</h2>
-            <div className="summary-item"><span><Sparkles aria-hidden="true" /></span><div><small>Scenario</small><strong className={!selectedScenario ? "summary-placeholder" : ""}>{selectedScenario?.title ?? "Not selected"}</strong></div></div>
+            <div className="summary-item"><span><ScrollText aria-hidden="true" /></span><div><small>Scenario</small><strong className={!selectedScenario ? "summary-placeholder" : ""}>{selectedScenario?.title ?? "Not selected"}</strong></div></div>
             <div className="summary-item"><span><UserRound aria-hidden="true" /></span><div><small>Caller</small><strong className={!selectedCaller ? "summary-placeholder" : ""}>{selectedCaller ? displayName(selectedCaller) : "Not selected"}</strong></div></div>
             <div className="summary-note"><ShieldCheck aria-hidden="true" /><p>You can end the simulation call at any time.</p></div>
             <button
@@ -894,10 +959,7 @@ export function SimulationSetup() {
               onClick={() => {
                 if (!selectedScenario || !selectedCaller) return;
                 setNotice("");
-                setIncomingCall({
-                  consentId: isTestCallerSelected ? TEST_CALLER_CONSENT_ID : selectedConsent!.id,
-                  scenarioId: selectedScenario.id,
-                  ...(isTestCallerSelected ? { personaUserId: TEST_CALLER_USER_ID } : {}),
+                const callDetails = {
                   callerName: displayName(selectedCaller),
                   callerInitials: initials(selectedCaller),
                   scenario: {
@@ -905,7 +967,10 @@ export function SimulationSetup() {
                     difficulty: selectedScenario.difficulty,
                     maxDurationSeconds: selectedScenario.max_duration_seconds,
                   },
-                });
+                };
+                setIncomingCall(isTestCallerSelected
+                  ? { ...callDetails, scenarioId: selectedScenario.id, testFriend: true }
+                  : { ...callDetails, scenarioId: selectedScenario.id, consentId: selectedConsent!.id });
               }}
             >
               <PhoneCall aria-hidden="true" />

@@ -20,6 +20,7 @@ type CallListItem = {
   persona_name: string; scenario_title: string; status: CallStatus;
   outcome: CallOutcome | null; score: number | null; created_at: string;
   started_at: string | null; ended_at: string | null; duration_seconds: number | null;
+  is_test: boolean;
 };
 type CallDetail = CallListItem & { summary: CallSummary | null; failure_reason: string | null };
 type Page<T> = { items: T[]; limit: number; offset: number };
