@@ -7,7 +7,7 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.resolve(__dirname),
   },
-  allowedDevOrigins: ["10.0.0.16"],
+  allowedDevOrigins: ["127.0.0.1"],
   experimental: {
     agentFeedback: true,
   },

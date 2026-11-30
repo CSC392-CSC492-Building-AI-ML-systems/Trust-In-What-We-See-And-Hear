@@ -35,7 +35,7 @@ async function uploadVoiceSample(audioBlob: Blob) {
     formData.append("owner_consent", "true");
 
     // TODO: ONLY RETURNS A 503 ERROR
-    const response = await apiFromData(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/users/me/voice`,
+    const response = await apiFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/users/me/voice`,
         "PUT", formData);
 
     if (!response.ok) {
