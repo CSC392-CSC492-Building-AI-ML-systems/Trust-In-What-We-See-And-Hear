@@ -1,10 +1,8 @@
 "use client";
-import { PagePlaceholder } from "@/components/page-placeholder";
 import { UserRound } from "lucide-react";
 import {useState, useEffect} from "react";
-import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
 import {apiFetch} from "../../../lib/api-fetch";
+import VoiceRecorder from "./voiceTraining";
 
 export default function ProfilePage() {
     const [username, setUserName] = useState();
@@ -13,6 +11,8 @@ export default function ProfilePage() {
     const [lastName, setLastName] = useState();
     const[loaded, isLoaded] = useState(false);
     const[editing, isEditing] = useState(false);
+    const[clicked, Clicked] = useState(false);
+    const[voiceID, setID] = useState(null);
     const empty = "Loading...";
 
     async function loadUser() {
@@ -47,7 +47,6 @@ export default function ProfilePage() {
         else { return (updateProfile()); }
     }
 
-    // ASK ADRIEN ABOUT EDITING THE PF
     function updateProfile() {
         return (
             <div className="info_container">
@@ -72,9 +71,35 @@ export default function ProfilePage() {
             </div>);
     }
 
+    function voiceTraining(){
+        if (!clicked) {return (
+            <div>
+                <button className="vt_button" onClick={() => Clicked(true)}>
+                    Voice Training
+                </button>
+            </div>
+        ); }
+        else {
+            return (
+                <section>
+                <div className="voice_training_section">
+                    <VoiceRecorder/>
+                    <br/>
+                    <br/>
+                </div>
+                <br/>
+                <button className="vt_button" onClick={() => Clicked(false)}>
+                    Exit Voice Training
+                </button>
+                </section>
+            );
+        }
+    }
+
     function information(){
         if (!loaded) {
             return (
+                <section>
                 <div className="info_container">
                     <div className="profile">
                         <div className="profile_icon"><UserRound aria-hidden="true"/></div>
@@ -97,11 +122,15 @@ export default function ProfilePage() {
                         <br/>
                         <div className="loading_profile_text">{empty}</div>
                     </div>
-                </div>);
+                </div>
+                <div>{voiceTraining()}</div>
+                </section>
+            );
         }
 
         else {
             return (
+                <section>
                 <div className="info_container">
                     <div className="profile">
                         <div className="profile_icon"><UserRound aria-hidden="true"/></div>
@@ -121,7 +150,10 @@ export default function ProfilePage() {
                         <br/>
                         <div className="profile_text">{checkStatus()}</div>
                     </div>
-                </div>);
+                </div>
+                <div>{voiceTraining()}</div>
+                </section>
+            );
         }
     }
 
@@ -134,7 +166,7 @@ export default function ProfilePage() {
               </div>
           </header>
         <div className="profile_card">
-            {mainPage()}
+            {information()}
         </div>
       </section>
 
