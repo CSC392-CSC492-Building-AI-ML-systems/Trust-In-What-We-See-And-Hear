@@ -29,11 +29,16 @@ async function uploadVoiceSample(audioBlob: Blob) {
         `voice-recording.${extension}`
     );
 
-    const response = await fetch("/api/v1/voice-training/jobs", {
-        method: "POST",
-        body: formData,
-        credentials: "include",
-    });
+    //const response = await fetch("/api/v1/voice-training/jobs", {
+    //    method: "POST",
+    //    body: formData,
+    //    credentials: "include",
+    //});
+
+    const response = await apiFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/voice-training/jobs`,"POST")
+    if (!response.ok) {
+        throw new Error("Unable to load profile");
+    }
 
     const responseText = await response.text();
 
