@@ -2,17 +2,18 @@
 import { UserRound } from "lucide-react";
 import {useState, useEffect} from "react";
 import {apiFetch} from "../../../lib/api-fetch";
+import {apiFromData} from "../../../lib/api-fromdata";
 import VoiceRecorder from "./voiceTraining";
 
 export default function ProfilePage() {
-    const [username, setUserName] = useState();
+    const [username, setUserName] = useState("");
     const [verified, isVerified] = useState(false);
-    const [firstName, setFirstName] = useState();
-    const [lastName, setLastName] = useState();
+    const [firstName, setFirstName] = useState("");
+    const [lastName, setLastName] = useState("");
     const[loaded, isLoaded] = useState(false);
     const[editing, isEditing] = useState(false);
     const[clicked, Clicked] = useState(false);
-    const[voiceID, setID] = useState(null);
+    const[profile, setProfile] = useState({ username: "", firstName:"", lastName:"" });
     const empty = "Loading...";
 
     async function loadUser() {
@@ -24,9 +25,11 @@ export default function ProfilePage() {
             }
             const data = await response.json()
             setUserName(data.username);
+            // TODO: ASK WHICH VERIFICATION FROM THE API IS USE
             isVerified(data.verified);
             setFirstName(data.first_name);
             setLastName(data.last_name);
+            setNewInfo();
             isLoaded(true);
         }
         catch(ex){
@@ -40,11 +43,16 @@ export default function ProfilePage() {
     }
 
     useEffect(() => { loadUser(); }, []);
-    //useEffect(() => {  }, [loaded]);
 
-    function mainPage(){
-        if (!editing){ return (information()); }
-        else { return (updateProfile()); }
+    function setNewInfo(){
+        setProfile({username: username, firstName: firstName, lastName: lastName});
+        isEditing(false);
+    }
+
+    function revertChanges(){
+        setUserName(profile.username);
+        setFirstName(profile.firstName);
+        setLastName(profile.lastName);
     }
 
     function updateProfile() {
@@ -52,23 +60,48 @@ export default function ProfilePage() {
             <div className="info_container">
                 <div className="profile">
                     <div className="profile_icon"><UserRound aria-hidden="true"/></div>
-                    <button className="update_button"> Save Edits </button>
+                    <button className="update_button" onClick={() => setNewInfo()}> Save Edits </button>
                 </div>
                 <div className="profile_info">
                     <b>Username:</b>
                     <br/>
-                    <div className="profile_text">{username}</div>
+                    <div className="profile_text">{
+                        <input
+                            value={username}
+                            onChange={(e) =>
+                                setUserName( e.target.value )
+                            }
+                        />}
+                    </div>
                     <b>First Name:</b>
                     <br/>
-                    <div className="profile_text">{firstName}</div>
+                    <div className="profile_text">{
+                        <input
+                        value={firstName}
+                        onChange={(e) =>
+                            setFirstName(e.target.value)
+                        }
+                    />}</div>
                     <b>Last Name:</b>
                     <br/>
-                    <div className="profile_text">{lastName}</div>
+                    <div className="profile_text">{
+                        <input
+                            value={lastName}
+                            onChange={(e) =>
+                                setLastName( e.target.value)
+                            }
+                        />
+                    }</div>
                     <b>Verification Status:</b>
                     <br/>
                     <div className="profile_text">{checkStatus()}</div>
                 </div>
             </div>);
+    }
+
+    function mainPage(){
+        if (!editing){ return (information()); }
+        else { return (updateProfile()); }
     }
 
     function voiceTraining(){
@@ -103,7 +136,7 @@ export default function ProfilePage() {
                 <div className="info_container">
                     <div className="profile">
                         <div className="profile_icon"><UserRound aria-hidden="true"/></div>
-                        <button className="update_button"> Edit Profile </button>
+                        <button className="update_button" onClick={() => isEditing(true)}> Edit Profile </button>
                     </div>
                     <div className="profile_info">
                         <b>Username:</b>
@@ -134,7 +167,7 @@ export default function ProfilePage() {
                 <div className="info_container">
                     <div className="profile">
                         <div className="profile_icon"><UserRound aria-hidden="true"/></div>
-                        <button className="update_button"> Edit Profile </button>
+                        <button className="update_button" onClick={() => isEditing(true)}> Edit Profile </button>
                     </div>
                     <div className="profile_info">
                         <b>Username:</b>
@@ -166,7 +199,7 @@ export default function ProfilePage() {
               </div>
           </header>
         <div className="profile_card">
-            {information()}
+            {mainPage()}
         </div>
       </section>
 

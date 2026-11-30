@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {apiFetch} from "../../../lib/api-fetch";
+import {apiFromData} from "../../../lib/api-fromdata";
 
 type VoiceRecorderProps = {};
 
@@ -21,7 +22,9 @@ async function uploadVoiceSample(audioBlob: Blob) {
 
     const extension = audioBlob.type.includes("mp4")
         ? "mp4"
-        : "webm";
+        : audioBlob.type.includes("ogg")
+            ? "ogg"
+            : "webm";
 
     formData.append(
         "audio",
@@ -29,15 +32,16 @@ async function uploadVoiceSample(audioBlob: Blob) {
         `voice-recording.${extension}`
     );
 
-    //const response = await fetch("/api/v1/voice-training/jobs", {
-    //    method: "POST",
-    //    body: formData,
-    //    credentials: "include",
-    //});
+    formData.append("owner_consent", "true");
 
-    const response = await apiFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/voice-training/jobs`,"POST")
+    // TODO: ONLY RETURNS A 503 ERROR
+    const response = await apiFromData(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/users/me/voice`,
+        "PUT", formData);
+
     if (!response.ok) {
-        throw new Error("Unable to load profile");
+        const errorText = await response.text();
+        throw new Error(`Upload failed (${response.status}): ${errorText}`);
+        //throw new Error("Unable to load profile");
     }
 
     const responseText = await response.text();
@@ -46,6 +50,8 @@ async function uploadVoiceSample(audioBlob: Blob) {
     console.log("Response body:", responseText);
 
     if (!response.ok) {
+        const responseText = await response.text();
+
         throw new Error(
             `Upload failed (${response.status}): ${responseText}`
         );
