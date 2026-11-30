@@ -1,5 +1,6 @@
 # Docs
 
+- [Deployment](../deploy/README.md): the frontend on Vercel, the backend and mock pipeline on Google Cloud Run, with the hosted Supabase project.
 - [Authentication](authentication.md): Supabase setup, frontend implementation guide and the backend auth contract.
 - [Database schema](../supabase/database-schema.md)
 - [Call WebSocket protocol](../voice-pipeline/PROTOCOL.md): what the browser and the voice pipeline send each other during a call.

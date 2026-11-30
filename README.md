@@ -1,4 +1,59 @@
-# Trust-In-What-We-See-And-Hear
+# Trust In What We See And Hear
+
+A web app for practising how to spot voice-cloning scams. Scammers now clone the voice of someone
+you know from a few seconds of audio and call asking for money or personal details. This app lets
+you hear what that sounds like safely: a friend agrees to have their voice cloned, and you take a
+simulated scam call "from them" in your browser, then get a score and feedback on how you handled
+it.
+
+## How it works
+
+1. **Sign up** and answer a few onboarding questions, which personalise the calls.
+2. **Verify your identity** (with [Didit](https://didit.me)), so people know who is asking for
+   their voice.
+3. **Add friends.** A friend records a short voice sample and **consents** to its use. Each consent
+   covers one call, and the friend can decline.
+4. **Pick a scenario**, such as a friend stranded abroad who needs money, or write your own.
+5. **Take the call.** You talk to an AI caller that speaks in your friend's cloned voice and follows
+   the scenario, using common pressure tactics.
+6. **Get feedback**: whether you recognised the scam, what you gave away, and which tactics were
+   used.
+
+Privacy is built in: no call transcripts are kept (the conversation exists only in memory during
+the call), a voice is only used with a consent for that call, and the caller never speaks real
+payment details.
+
+## Architecture
+
+```
+Browser ──► Frontend (Next.js) ──► Backend API (FastAPI) ──► Supabase (database, auth, storage)
+   │                                     ▲
+   └──── call audio (WebSocket) ────► Voice pipeline (GPU): speech to text → LLM → cloned voice
+```
+
+The voice pipeline runs on a rented GPU: speech recognition with faster-whisper, the caller's
+replies from an LLM served with vLLM, and voice cloning with Ming-3.0-tts (or Chatterbox). A mock
+of it speaks the same protocol without a GPU, for development and for deployments without one.
+
+## Deployment
+
+The app isn't running online at the moment, but the code is ready to deploy as a web application
+with no servers to manage:
+
+- **Frontend** on [Vercel](https://vercel.com), which can redeploy it on every push to `main`.
+- **Backend API** and the mock voice pipeline on
+  [Google Cloud Run](https://cloud.google.com/run), deployed with one script
+  (`deploy/deploy-cloud-run.sh`). Cloud Run scales to zero when idle, so light use stays within its
+  free tier.
+- **Database, sign-in and voice recordings** in a hosted [Supabase](https://supabase.com) project,
+  whose migrations are applied automatically when merged into `main`.
+- **The real voice pipeline** on a GPU rented from RunPod when needed, since a GPU is billed by the
+  hour.
+
+To deploy it, follow **[deploy/README.md](deploy/README.md)**: step-by-step instructions,
+settings, costs and troubleshooting.
+
+## Repository
 
 | Folder | What it is |
 |---|---|
@@ -7,6 +62,9 @@
 | [`voice-pipeline`](voice-pipeline/README.md) | Voice pipeline (needs a GPU), its call WebSocket protocol and a mock of it |
 | [`supabase`](supabase/README.md) | Database migrations and local Supabase config |
 | [`docs`](docs/README.md) | Authentication and other design docs |
+| [`deploy`](deploy/README.md) | Deploying the app: the frontend to Vercel, the backend to Google Cloud Run |
+
+To run the app on your computer, read on.
 
 ## Local development
 
@@ -180,3 +238,5 @@ the frontend at the new backend port. A frontend you start on its own reads the 
   file and run `npm run setup` again.
 - **"Docker is not running"**: start Docker Desktop, or the Docker daemon on Linux, and run the
   command again.
+
+AI-assisted documentation (written with Claude Code), cited per the CSC398 AI policy.
