@@ -43,7 +43,7 @@ def fixed_clock(monkeypatch):
     monkeypatch.setattr(clock, "now", lambda: NOW)
 
 
-def consent(requester=ME, consenter=FRIEND, status="pending", voice_status="ready", **changes):
+def consent(requester=ME, consenter=FRIEND, status="pending", **changes):
     users = {ME: user_row(ME, "alex_morgan"), FRIEND: user_row(FRIEND, "sam_lee", True)}
     return {
         "id": str(CONSENT_ID),
@@ -55,13 +55,9 @@ def consent(requester=ME, consenter=FRIEND, status="pending", voice_status="read
         "requester_id": str(requester),
         "consenter_id": str(consenter),
         "requester": users[requester],
-        "consenter": {**users[consenter], "voice": voice_status and {"status": voice_status}},
+        "consenter": users[consenter],
         **changes,
     }
-
-
-def voice(status="ready"):
-    return rows({"status": status})
 
 
 # POST /consents
@@ -69,7 +65,6 @@ def voice(status="ready"):
 
 def test_request_consent(db_client, db):
     db.on("GET", "friendships", friends_reply)
-    db.on("GET", "voices", voice())
     db.on("GET", "scam_consents", rows())
     db.on("POST", "scam_consents", rows(consent(), status=201))
 
@@ -86,7 +81,7 @@ def test_request_consent(db_client, db):
         "consenter_id": str(FRIEND),
         "friendship_id": "f",  # deleted with the friendship
     }
-    assert db.sent("GET", "voices")[0].url.params["user_id"] == f"eq.{FRIEND}"
+    # The friend's voice is not checked: without one, the call uses the default voice.
     available = db.sent("GET", "scam_consents")[0].url.params
     assert available["used_at"] == "is.null"
     assert available["expires_at"] == "gt.now"  # the database's clock
@@ -112,18 +107,8 @@ def test_pending_friend_request_is_not_a_friendship(db_client, db):
     assert response.json()["detail"]["code"] == "not_friends"
 
 
-@pytest.mark.parametrize("voice_rows", [rows(), voice("uploaded"), voice("failed")])
-def test_request_consent_needs_ready_voice(db_client, db, voice_rows):
-    db.on("GET", "friendships", friends_reply)
-    db.on("GET", "voices", voice_rows)
-    response = db_client.post("/api/v1/consents", json={"consenter_user_id": str(FRIEND)})
-    assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "voice_not_ready"
-
-
 def test_request_consent_while_one_is_available_is_409(db_client, db):
     db.on("GET", "friendships", friends_reply)
-    db.on("GET", "voices", voice())
     db.on("GET", "scam_consents", rows({"id": str(CONSENT_ID)}))
     response = db_client.post("/api/v1/consents", json={"consenter_user_id": str(FRIEND)})
     assert response.status_code == 409
@@ -132,7 +117,6 @@ def test_request_consent_while_one_is_available_is_409(db_client, db):
 
 def test_request_consent_after_concurrent_unfriending_is_409(db_client, db):
     db.on("GET", "friendships", friends_reply)
-    db.on("GET", "voices", voice())
     db.on("GET", "scam_consents", rows())
     db.on("POST", "scam_consents", postgres_error("23503", "scam_consents_friendship_id_fkey"))
     response = db_client.post("/api/v1/consents", json={"consenter_user_id": str(FRIEND)})
@@ -142,7 +126,6 @@ def test_request_consent_after_concurrent_unfriending_is_409(db_client, db):
 
 def test_request_consent_while_one_is_pending_is_409(db_client, db):
     db.on("GET", "friendships", friends_reply)
-    db.on("GET", "voices", voice())
     db.on("GET", "scam_consents", rows())
     db.on("POST", "scam_consents", postgres_error("23505", "scam_consents_one_pending_idx"))
     response = db_client.post("/api/v1/consents", json={"consenter_user_id": str(FRIEND)})
@@ -171,16 +154,6 @@ def test_list_usable_consents(db_client, db):
     assert params["status"] == "eq.accepted"
     assert params["used_at"] == "is.null"
     assert params["expires_at"] == "gt.now"
-
-
-@pytest.mark.parametrize("voice_status", ["uploaded", "failed", None])
-def test_consent_is_not_usable_while_voice_is_not_ready(db_client, db, voice_status):
-    accepted = consent(
-        status="accepted", voice_status=voice_status, expires_at="2026-11-11T11:30:00+00:00"
-    )
-    db.on("GET", "scam_consents", rows(accepted))
-    [item] = db_client.get("/api/v1/consents").json()["items"]
-    assert item["usable"] is False
 
 
 def test_expired_consent_is_not_usable(db_client, db):
@@ -321,8 +294,6 @@ def run_use_consent(fake: RoutedSupabaseDb):
 
 
 def test_use_consent_marks_it_used(db):
-    db.on("GET", "scam_consents", rows({"id": str(CONSENT_ID), "consenter_id": str(FRIEND)}))
-    db.on("GET", "voices", voice())
     used = consent(status="accepted", used_at=NOW.isoformat())
     db.on("PATCH", "scam_consents", rows(used))
 
@@ -338,31 +309,9 @@ def test_use_consent_marks_it_used(db):
     assert body(request) == {"used_at": "now"}
 
 
-@pytest.mark.parametrize(
-    ("replies", "code"),
-    [
-        ([("GET", "scam_consents", rows())], "consent_unusable"),
-        (
-            [
-                ("GET", "scam_consents", rows({"id": "c", "consenter_id": str(FRIEND)})),
-                ("GET", "voices", voice("uploaded")),
-            ],
-            "voice_not_ready",
-        ),
-        (
-            [
-                ("GET", "scam_consents", rows({"id": "c", "consenter_id": str(FRIEND)})),
-                ("GET", "voices", voice()),
-                # Used, revoked, expired or unfriended meanwhile.
-                ("PATCH", "scam_consents", rows()),
-            ],
-            "consent_unusable",
-        ),
-    ],
-)
-def test_use_consent_failures(db, replies, code):
-    for method, table, reply in replies:
-        db.on(method, table, reply)
+def test_use_consent_that_cannot_be_used(db):
+    # Missing, not accepted, used, revoked, expired or unfriended.
+    db.on("PATCH", "scam_consents", rows())
     with pytest.raises(ConsentNotUsableError) as error:
         run_use_consent(db)
-    assert error.value.code == code
+    assert error.value.code == "consent_unusable"

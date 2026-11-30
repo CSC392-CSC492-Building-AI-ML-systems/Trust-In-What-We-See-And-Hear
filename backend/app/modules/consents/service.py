@@ -6,8 +6,10 @@ profile and voice. It is usable while all of these hold:
 - the consenter accepted it, and has not revoked it,
 - it has not been used (each consent starts at most one call),
 - it has not expired (`expires_at` is set on acceptance; an unused consent
-  must not stay usable for so long that the consenter forgets giving it),
-- the consenter's voice is ready.
+  must not stay usable for so long that the consenter forgets giving it).
+
+The consenter's voice is not needed: a call to a friend with no usable voice
+uses the pipeline's default voice instead.
 
 Each consent belongs to the friendship it was requested under
 (`friendship_id`, deleted with it), so it exists only while the two users are
@@ -19,6 +21,7 @@ that arrives late cannot use a consent that expired in the meantime.
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
 """
 
+import logging
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -27,21 +30,23 @@ from app.integrations.supabase import SupabaseDatabase
 from app.modules.consents.schemas import ConsentResponse
 from app.modules.users.public import PUBLIC_USER_COLUMNS, to_public_user
 
+logger = logging.getLogger(__name__)
+
 CONSENT_COLUMNS = (
     "id,status,requested_at,responded_at,expires_at,used_at,requester_id,consenter_id,"
     f"requester:users!scam_consents_requester_id_fkey({PUBLIC_USER_COLUMNS}),"
-    # The consenter's voice status decides whether the consent is usable.
-    f"consenter:users!scam_consents_consenter_id_fkey({PUBLIC_USER_COLUMNS},voice:voices(status))"
+    f"consenter:users!scam_consents_consenter_id_fkey({PUBLIC_USER_COLUMNS})"
 )
 
-# Voice statuses in which the voice can be used in a call. Revisit once the
-# voice pipeline decides what "ready" means for zero-shot cloning.
+# Voice statuses in which the friend's own voice is used in a call; otherwise
+# the call uses the default voice. Cloning is zero-shot, so a voice is "ready"
+# as soon as its sample upload is saved.
 USABLE_VOICE_STATUSES = frozenset({"ready"})
 
 # PostgreSQL reads the timestamp `now` as the current time on the database.
 DATABASE_NOW = "now"
 
-type ConsentProblem = Literal["consent_unusable", "voice_not_ready"]
+type ConsentProblem = Literal["consent_unusable"]
 
 
 class ConsentNotUsableError(Exception):
@@ -54,8 +59,7 @@ class ConsentNotUsableError(Exception):
 def usable_filters(requester_id: UUID) -> dict[str, str]:
     """PostgREST filters for the requester's accepted, unused, unexpired consents.
 
-    Revoked consents have their own status, so they never match. The voice is
-    checked separately.
+    Revoked consents have their own status, so they never match.
     """
     return {
         "requester_id": f"eq.{requester_id}",
@@ -73,22 +77,7 @@ def is_usable(row: dict[str, Any], user_id: UUID, now: datetime) -> bool:
         and row["used_at"] is None
         and row["expires_at"] is not None
         and datetime.fromisoformat(row["expires_at"]) > now
-        and _embedded_voice_status(row["consenter"]) in USABLE_VOICE_STATUSES
     )
-
-
-def _embedded_voice_status(user: dict[str, Any]) -> str | None:
-    voice = user.get("voice")
-    # One-to-one (voices.user_id is unique), so PostgREST embeds an object or
-    # null; accept a one-item list too.
-    if isinstance(voice, list):
-        voice = voice[0] if voice else None
-    return voice.get("status") if isinstance(voice, dict) else None
-
-
-async def voice_is_ready(db: SupabaseDatabase, user_id: UUID) -> bool:
-    rows = await db.select("voices", {"user_id": f"eq.{user_id}"}, "status")
-    return bool(rows) and rows[0]["status"] in USABLE_VOICE_STATUSES
 
 
 async def use_consent(
@@ -102,19 +91,6 @@ async def use_consent(
     meanwhile cannot be used. Raises ConsentNotUsableError if it cannot be used.
     Returns the consent row (CONSENT_COLUMNS) after marking it used.
     """
-    rows = await db.select(
-        "scam_consents",
-        {"id": f"eq.{consent_id}", **usable_filters(requester_id)},
-        "id,consenter_id",
-    )
-    if not rows:
-        raise ConsentNotUsableError(
-            "consent_unusable",
-            "This consent does not exist, is not accepted, was already used or expired.",
-        )
-    if not await voice_is_ready(db, UUID(rows[0]["consenter_id"])):
-        raise ConsentNotUsableError("voice_not_ready", "This user's voice is not ready.")
-
     used = await db.update(
         "scam_consents",
         {"id": f"eq.{consent_id}", **usable_filters(requester_id)},
@@ -122,11 +98,33 @@ async def use_consent(
         CONSENT_COLUMNS,
     )
     if not used:
-        # Used, revoked, expired or unfriended since the check above.
+        # Missing, not accepted, used, revoked, expired or unfriended.
         raise ConsentNotUsableError(
-            "consent_unusable", "This consent was already used or is no longer valid."
+            "consent_unusable",
+            "This consent does not exist, is not accepted, was already used or expired.",
         )
     return used[0]
+
+
+async def restore_consent(db: SupabaseDatabase, consent_id: UUID, requester_id: UUID) -> None:
+    """Undo use_consent when the call it was used for could not be created.
+
+    Best effort: a failure here is logged, not raised, so the caller can report
+    the original error. The consent still expires on schedule.
+    """
+    try:
+        await db.update(
+            "scam_consents",
+            {
+                "id": f"eq.{consent_id}",
+                "requester_id": f"eq.{requester_id}",
+                "used_at": "not.is.null",
+            },
+            {"used_at": None},
+            "id",
+        )
+    except Exception:
+        logger.exception("Could not restore consent %s after a failed call start.", consent_id)
 
 
 def to_consent(row: dict[str, Any], user_id: UUID, now: datetime) -> ConsentResponse:

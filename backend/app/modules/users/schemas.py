@@ -14,6 +14,7 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from app.api.schemas import RequestModel
+from app.modules.voices.schemas import VoiceStatus
 
 Username = Annotated[
     str,
@@ -66,7 +67,8 @@ OnboardingAnswers = Annotated[
     Field(
         description=(
             "Answers to the onboarding questions, stored as sent. "
-            "The question set is TBD. At most 10,000 bytes as JSON."
+            "The question set is TBD. At most 10,000 bytes as JSON. "
+            "All answers are given to the caller in the user's own training calls."
         ),
         examples=[{"age_range": "25-34", "interests": ["technology", "travel"]}],
     ),
@@ -84,6 +86,9 @@ class UserProfileResponse(BaseModel):
         description="Null if never given or removed by the user."
     )
     created_at: datetime = Field(description="When the profile was created (onboarding finished).")
+    voice_status: VoiceStatus | None = Field(
+        description="Status of the user's voice sample; null if they have not uploaded one."
+    )
 
 
 class SignUpNames(BaseModel):
