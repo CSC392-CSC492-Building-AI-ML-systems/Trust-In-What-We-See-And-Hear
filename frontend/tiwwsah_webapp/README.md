@@ -21,5 +21,12 @@ It needs `.env.local` (copy `.env.example`, or let the root `npm run setup` crea
 
 - [Identity verification](docs/identity-verification.md): the verification endpoints, the
   `/verify-identity` page and what the frontend needs to implement.
+- [Live call audio](docs/call-audio.md): microphone streaming, caller audio scheduling,
+  Drama-compatible buffering, ambience and troubleshooting.
+- [AI-assisted development](docs/ai-assisted-development.md): frontend features and files
+  developed with Codex assistance.
+
 
 ## Supabase login
+
+AI-assisted documentation (written with Codex), cited per the CSC398 AI policy.

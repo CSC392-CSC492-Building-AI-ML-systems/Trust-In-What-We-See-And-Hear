@@ -1,3 +1,5 @@
+// AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+
 import { IdentityVerification } from "@/components/identity-verification";
 import { ShieldCheck } from "lucide-react";
 
@@ -15,7 +17,7 @@ export default function VerifyIdentityPage() {
         <div className="verification-intro">
           <p className="verification-kicker">Identity and consent</p>
           <h1 id="verification-title">Verify your identity</h1>
-          <p>Identity verification may help protect sensitive personalization and voice features from misuse.</p>
+          <p>Complete a secure document and liveness check with Didit to protect personalized and voice-enabled features.</p>
         </div>
         <IdentityVerification />
       </section>
