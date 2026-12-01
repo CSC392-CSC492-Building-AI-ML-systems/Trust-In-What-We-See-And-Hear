@@ -14,7 +14,6 @@ import {
   Mic2,
   PhoneCall,
   ShieldCheck,
-  Sparkles,
   Target,
   TrendingUp,
   UsersRound,
@@ -184,7 +183,7 @@ export function Dashboard() {
   const attention = [
     data.incomingFriends ? { icon: UsersRound, text: `${data.incomingFriends} incoming friend ${data.incomingFriends === 1 ? "request" : "requests"}`, href: "/friends" } : null,
     data.incomingConsents ? { icon: ShieldCheck, text: `${data.incomingConsents} consent ${data.incomingConsents === 1 ? "request" : "requests"} to review`, href: "/friends" } : null,
-    data.profile.voice_status !== "ready" ? { icon: Mic2, text: "Add your profile voice", href: "/history" } : null,
+    data.profile.voice_status !== "ready" ? { icon: Mic2, text: "Add your profile voice", href: "/profile" } : null,
   ].filter(Boolean) as Array<{ icon: typeof UsersRound; text: string; href: string }>;
 
   return <section className="page dashboard-page">
@@ -236,7 +235,7 @@ export function Dashboard() {
           <span><strong>{call.scenario_title}</strong><small>{call.persona_name} · {formatDate(call.created_at)}</small></span>
           <span className="dashboard-call-score">{call.score ?? "—"}<small>score</small></span>
           <em className={`outcome-${call.outcome ?? "inconclusive"}`}>{call.outcome ? OUTCOME_LABELS[call.outcome] : call.status.replaceAll("_", " ")}</em>
-        </Link>)}</div> : <div className="dashboard-recent-empty"><Sparkles aria-hidden="true" /><p>Your latest simulations will appear here.</p></div>}
+        </Link>)}</div> : <div className="dashboard-recent-empty"><PhoneCall aria-hidden="true" /><p>Your latest simulations will appear here.</p></div>}
       </section>
     </div>
   </section>;

@@ -13,7 +13,8 @@ generated changes in the running application, and requested revisions.
   prompt, and the backend-supported test-friend calling flow.
 - The live call interface: backend call creation, WebSocket lifecycle,
   microphone streaming, caller audio playback, live transcript presentation,
-  call controls, completion state, and summary redirect.
+  call controls, an answered-call connection buffer, completion state, and
+  summary redirect.
 - Streaming caller-audio improvements: ordered ahead-of-time chunk scheduling,
   a short per-turn prebuffer compatible with Drama and Ming, removal of
   per-chunk fades and filters, and adjustable low-level call ambience. The
@@ -25,7 +26,9 @@ generated changes in the running application, and requested revisions.
 - Shared authenticated API handling and the active-call state used by the
   navigation and call screens.
 - Identity verification: Didit session launch, return-page status lookup,
-  polling, retry/review states, and verified-user routing.
+  polling, retry/review states, and account-progress routing that enforces
+  onboarding before verification while skipping steps already completed. The
+  setup pages retain a sign-out control while the app sidebar is unavailable.
 - Responsive styling for the assisted interfaces in `app/globals.css`.
 
 The temporary browser mock-call routes and mock call-history store were removed

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { formatCallDuration, useCallSession } from "@/components/call-session-provider";
 import { createClient } from "@/lib/supabase/client";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   CircleUserRound,
   Clock3,
@@ -11,7 +11,6 @@ import {
   LogOut,
   Plus,
   PhoneCall,
-  Settings,
   ShieldCheck,
   UsersRound,
   X,
@@ -24,14 +23,12 @@ const navigation = [
   { href: "/friends", label: "Friends", icon: UsersRound },
   { href: "/history", label: "History", icon: Clock3 },
   { href: "/scenarios", label: "Scenarios", icon: LibraryBig },
-  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 
 export function Sidebar() {
   const { activeCall, elapsedSeconds } = useCallSession();
   const pathname = usePathname();
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [firstName, setFirstName] = useState();
   const [lastName, setLastName] = useState();
@@ -64,8 +61,9 @@ export function Sidebar() {
       const supabase = createClient();
       await supabase.auth.signOut();
     } finally {
-      router.replace("/");
-      router.refresh();
+      // A full navigation clears authenticated client state and any cached
+      // pending state from the login page before it is shown again.
+      window.location.replace("/");
     }
   }
 

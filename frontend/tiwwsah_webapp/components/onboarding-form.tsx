@@ -113,7 +113,7 @@ export function OnboardingForm() {
       }
 
       clearPrivacyPolicyAcceptance();
-      router.replace("/dashboard");
+      router.replace("/verify-identity");
       router.refresh();
     } catch (ex) {
       setError(ex instanceof Error && !(ex instanceof TypeError)
