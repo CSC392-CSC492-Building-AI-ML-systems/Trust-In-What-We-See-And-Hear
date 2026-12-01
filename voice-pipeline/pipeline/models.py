@@ -29,7 +29,9 @@ class VoiceCheckBusy(Exception):
 def _run_job(fn: Callable, *args):
     try:
         return fn(*args)
-    except (StopIteration, asyncio.CancelledError, FutureCancelledError) as e:
+    except BaseException as e:
+        if isinstance(e, Exception) and not isinstance(e, (StopIteration, FutureCancelledError)):
+            raise
         name = type(e).__name__
     # Raise outside the handler so the original exception is not chained.
     raise RuntimeError(name) from None

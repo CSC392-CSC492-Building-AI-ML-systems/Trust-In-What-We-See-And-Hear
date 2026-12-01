@@ -23,7 +23,7 @@ import os
 
 import numpy as np
 
-from .calls import BackendCalls, DevCalls
+from .calls import BackendCalls, DevCalls, voice_check_secret
 from .config import Settings
 from .llm import ChatLLM
 from .models import Models
@@ -105,7 +105,7 @@ else:
     if not calls.token:
         log.warning("PIPELINE_DEV_TOKEN is not set: every connection will be refused")
 app = create_app(load_models(), calls, Settings.from_env(),
-                 voice_check_secret=calls.secret if isinstance(calls, BackendCalls) else "")
+                 voice_check_secret=voice_check_secret(calls))
 
 if os.environ.get("PIPELINE_TEST_PAGE"):
     # A browser page for trying calls without the app (testing only): it

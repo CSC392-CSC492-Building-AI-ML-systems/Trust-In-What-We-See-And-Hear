@@ -23,7 +23,7 @@ from starlette.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import mock_server  # noqa: E402
 from pipeline import session, voice_check  # noqa: E402
-from pipeline.calls import DevCalls  # noqa: E402
+from pipeline.calls import BackendCalls, DevCalls, voice_check_secret  # noqa: E402
 from pipeline.config import Settings  # noqa: E402
 from pipeline.models import Models  # noqa: E402
 from pipeline.parts import EngineInfo, Heard, Piece  # noqa: E402
@@ -33,7 +33,13 @@ TRANSCRIPT = "SentinelTranscript carries a blue bag."
 ERROR = "SentinelException after enrollment"
 HEADERS = {"Authorization": "Bearer test-secret"}
 URL = "/voice-check"
-WORKER_ERRORS = (StopIteration, asyncio.CancelledError, FutureCancelledError)
+
+
+class WorkerPanic(BaseException):
+    pass
+
+
+WORKER_ERRORS = (StopIteration, asyncio.CancelledError, FutureCancelledError, WorkerPanic, GeneratorExit)
 
 
 def make_wav(rate=16000, frames=16, channels=1, width=2):
@@ -193,6 +199,20 @@ def test_real_endpoint_scores_the_exact_wav_and_returns_no_text(caplog):
         assert sentinel not in response.text + caplog.text
 
 
+def test_real_endpoint_accepts_maximum_wav_and_script():
+    wav = make_wav(rate=48000, frames=31 * 48000)
+    script = "a" * 1000
+
+    def transcribe(recording):
+        assert recording == wav
+        return Heard(script, True)
+
+    app, _ = make_app(transcribe)
+    response = TestClient(app).post(URL, headers=HEADERS, json=payload(wav, script))
+    assert response.status_code == 200
+    assert response.json()["score"] == 1
+
+
 @pytest.mark.parametrize("headers", [
     {}, {"Authorization": "Basic test-secret"}, {"Authorization": "Bearer wrong"},
     {"Authorization": b"Bearer \xff"},
@@ -214,8 +234,18 @@ def test_auth_is_checked_before_reading_the_body(headers):
 
 @pytest.mark.parametrize("calls", [None, DevCalls("operator-token", "voice.wav")])
 def test_real_endpoint_is_absent_without_a_secret(calls):
-    app, _ = make_app(secret="", calls=calls)
+    assert voice_check_secret(calls) == ""
+    app, _ = make_app(secret=voice_check_secret(calls), calls=calls)
     assert TestClient(app).post(URL, headers=HEADERS, json=payload()).status_code == 404
+
+
+def test_backend_calls_supply_the_voice_check_secret():
+    async def run():
+        async with httpx.AsyncClient() as client:
+            calls = BackendCalls("http://backend", "test-secret", client)
+            assert voice_check_secret(calls) == "test-secret"
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("mock", [False, True])
@@ -397,7 +427,7 @@ def test_gpu_lock_timeout_returns_busy(monkeypatch):
                                settings=Settings.from_env())
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             async with models.gpu:
-                response = await client.post(URL, headers=HEADERS, json=payload())
+                response = await asyncio.wait_for(client.post(URL, headers=HEADERS, json=payload()), 1)
         assert response.status_code == 503
         assert response.json()["detail"]["code"] == "busy"
         assert not models.voice_check_running

@@ -8,13 +8,13 @@ import gc
 import sys
 import threading
 import wave
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
-from pipeline import session  # noqa: E402
 from pipeline.models import Models, VoiceCheckBusy  # noqa: E402
 from pipeline.parts import EngineInfo, Heard, Piece  # noqa: E402
 
@@ -41,15 +41,25 @@ async def assert_still_running_after_cancels(task, models):
         assert models.gpu.locked()
 
 
-def test_cancelled_check_holds_the_slot_and_consumes_worker_failure(caplog):
+def test_cancelled_check_holds_the_slot_and_consumes_worker_failure(caplog, monkeypatch):
     sentinel = "SentinelWorkerException: a transcript in the STT error"
     loop_errors = []
 
     async def run():
         loop = asyncio.get_running_loop()
-        loop.set_exception_handler(lambda loop, context: loop_errors.append(context))
+        loop.set_exception_handler(lambda loop, context: loop_errors.append(context["message"]))
         worker = BlockedWorker()
         recordings = []
+        submit = loop.run_in_executor
+        job_ref = None
+
+        def track(*args):
+            nonlocal job_ref
+            job = submit(*args)
+            job_ref = weakref.ref(job)
+            return job
+
+        monkeypatch.setattr(loop, "run_in_executor", track)
 
         def transcribe(wav):
             recordings.append(wav)
@@ -73,8 +83,15 @@ def test_cancelled_check_holds_the_slot_and_consumes_worker_failure(caplog):
         assert not models.gpu.locked()
         assert not models.voice_check_running
         del task
-        gc.collect()
-        await asyncio.sleep(0)
+
+        async def collect_job():
+            # The executor may still hold the future after the task is done.
+            assert job_ref is not None
+            while job_ref() is not None:
+                gc.collect()
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(collect_job(), 2)
 
     asyncio.run(run())
     assert not loop_errors
@@ -176,6 +193,8 @@ def test_speak_keeps_the_lock_until_the_thread_stops(action):
 
 
 def test_cancelled_voice_load_keeps_the_wav_until_the_thread_stops(monkeypatch, tmp_path):
+    from pipeline import session
+
     path = tmp_path / "voice.wav"
     with wave.open(str(path), "wb") as w:
         w.setparams((1, 2, 8000, 0, "NONE", "not compressed"))

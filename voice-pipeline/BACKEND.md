@@ -178,8 +178,8 @@ the call is `completed`, then it is the stored result plus
 ```
 
 After `call_ended` the browser polls this until `status` is `completed` or
-`failed`. `mock_server.py` serves sections 1 and 4 with canned data, so the
-frontend can build against them now.
+`failed`. `mock_server.py` serves sections 1, 4 and 5 with canned data, so
+the frontend and backend can build against them now.
 
 ## 5. Checking an enrollment recording: `POST /voice-check`
 
