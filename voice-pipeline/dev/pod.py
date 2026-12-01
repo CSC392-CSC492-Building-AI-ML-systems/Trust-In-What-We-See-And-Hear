@@ -23,7 +23,7 @@ makes for itself; that way the team's RunPod key can be a restricted one.
 access to the account.) Everything it keeps is in a folder it makes in your
 home folder (.tiwwsah).
 
-AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI policy.
 """
 
 from __future__ import annotations
@@ -545,9 +545,12 @@ def call_link(pod_id: str, token: str) -> str:
 
 
 def backend_settings(pod_id: str) -> list[str]:
-    """What the backend needs to send its calls to this pod."""
-    return [f"PIPELINE_WS_URL=wss://{pod_id}-8001.proxy.runpod.net",
-            f"PIPELINE_BACKEND_SECRET=<{secret_source()}>"]
+    """What the backend needs to use this pod for calls and enrollment."""
+    host = f"{pod_id}-8001.proxy.runpod.net"
+    return [f"PIPELINE_WS_URL=wss://{host}",
+            f"PIPELINE_HTTP_URL=https://{host}",
+            f"PIPELINE_BACKEND_SECRET=<{secret_source()}>",
+            "VOICE_CHECK_MOCK=false"]
 
 
 def secret_source() -> str:

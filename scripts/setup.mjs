@@ -5,7 +5,7 @@
 // frontend/tiwwsah_webapp/.env.local pointing at it. Safe to rerun: existing env files are left
 // alone.
 //
-// AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+// AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI policy.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -60,6 +60,8 @@ writeEnvFromExample(path.join(BACKEND_DIR, ".env"), {
   SUPABASE_SECRET_KEY: status.SECRET_KEY,
   PIPELINE_WS_URL: `ws://localhost:${pipelinePort}`,
   PIPELINE_BACKEND_SECRET: LOCAL_PIPELINE_SECRET,
+  PIPELINE_HTTP_URL: `http://localhost:${pipelinePort}`,
+  VOICE_CHECK_MOCK: "true",
 });
 writeEnvFromExample(path.join(FRONTEND_DIR, ".env.local"), {
   NEXT_PUBLIC_SUPABASE_URL: status.API_URL,

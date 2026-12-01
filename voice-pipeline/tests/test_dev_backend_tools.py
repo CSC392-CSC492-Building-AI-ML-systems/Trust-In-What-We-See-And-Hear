@@ -1,6 +1,6 @@
 """dev/tunnels.py's voice-link filter and dev/backend_call.py's helpers.
 
-AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI policy.
 """
 
 import http.server
@@ -91,6 +91,35 @@ def test_the_tunnel_address_is_read_from_cloudflareds_output():
     assert tunnels.tunnel_address(lines) == "https://quiet-river-1234.trycloudflare.com"
     with pytest.raises(tunnels.TunnelError):
         tunnels.tunnel_address(iter(["ERR failed to request quick Tunnel"]))
+
+
+def test_tunnels_print_the_pod_settings_for_calls_and_enrollment(capsys, monkeypatch):
+    class FakeTunnel:
+        def __init__(self, name, port):
+            self.name, self.port = name, port
+            self.address = "https://backend.trycloudflare.com"
+            self.process = self
+
+        def start(self, cloudflared):
+            pass
+
+        def poll(self):
+            raise KeyboardInterrupt
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(tunnels, "Tunnel", FakeTunnel)
+    monkeypatch.setattr(tunnels, "answers", lambda url: 200)
+    monkeypatch.setattr(tunnels.shutil, "which", lambda command: command)
+    monkeypatch.setattr(tunnels.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(tunnels.sys, "argv", ["tunnels.py", "--no-supabase"])
+    tunnels.main()
+    out = capsys.readouterr().out
+    assert "PIPELINE_WS_URL=wss://<pod id>-8001.proxy.runpod.net" in out
+    assert "PIPELINE_HTTP_URL=https://<pod id>-8001.proxy.runpod.net" in out
+    assert "VOICE_CHECK_MOCK=false" in out
+    assert "PIPELINE_SUPABASE_URL=" not in out
 
 
 def consent(id, usable=True):
