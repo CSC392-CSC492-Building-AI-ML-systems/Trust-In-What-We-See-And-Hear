@@ -1058,6 +1058,9 @@ def test_concurrent_first_upload_is_409(voice_client, db, storage):
     response = upload(voice_client, db=db)
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "voice_changed"
+    assert response.json()["detail"]["message"] == (
+        "Your voice changed during the upload. Request a new script and make a new recording."
+    )
     assert storage.objects[SAMPLES] == {}
 
 

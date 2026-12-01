@@ -220,9 +220,10 @@ def test_backend_mode_sends_the_backend_settings_and_no_voice(capsys, monkeypatc
     assert "PIPELINE_DEV_TOKEN" not in env
     assert not any("voice.wav" in target for target in shell.files)  # the backend has the voices
     out = capsys.readouterr().out
-    assert "PIPELINE_WS_URL=wss://pod123-8001.proxy.runpod.net" in out
-    assert "PIPELINE_HTTP_URL=https://pod123-8001.proxy.runpod.net" in out
-    assert "VOICE_CHECK_MOCK=false" in out
+    lines = [line.strip() for line in out.splitlines()]
+    assert "PIPELINE_WS_URL=wss://pod123-8001.proxy.runpod.net" in lines
+    assert "PIPELINE_HTTP_URL=https://pod123-8001.proxy.runpod.net" in lines
+    assert "VOICE_CHECK_MOCK=false" in lines
     assert secret not in out  # the secret stays in its file, not on screen
 
 

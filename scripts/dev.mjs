@@ -38,6 +38,7 @@ import {
 checkNode();
 const { demoData, pipeline } = parseOptions({ pipeline: true });
 loadRootEnv();
+normalizePipelineEnv(process.env);
 const backendPort = port("BACKEND_PORT", "8000");
 const pipelinePort = port("PIPELINE_PORT", "8001");
 
@@ -50,9 +51,17 @@ for (const required of [
   if (!existsSync(required)) fail(`${required} is missing. Run \`npm run setup\` first.`);
 }
 const backendEnvFile = path.join(BACKEND_DIR, ".env");
-const pipelineEnv = pipeline ? parseEnv(readFileSync(backendEnvFile, "utf8")) : {};
+const pipelineEnv = pipeline
+  ? Object.fromEntries(
+      Object.entries(parseEnv(readFileSync(backendEnvFile, "utf8"))).map(([key, value]) => [
+        key.toUpperCase(), value,
+      ]),
+    )
+  : {};
 const pipelineUrl = pipeline ? realPipelineUrl(pipelineEnv) : null;
-const voiceCheckUrl = pipeline ? realVoiceCheckUrl(pipelineEnv) : `http://localhost:${pipelinePort}`;
+const voiceCheckUrlOverride = pipeline
+  ? realVoiceCheckUrlOverride(pipelineEnv)
+  : `http://localhost:${pipelinePort}`;
 const devPorts = { frontend: "3000", BACKEND_PORT: backendPort };
 if (!pipeline) devPorts.PIPELINE_PORT = pipelinePort;
 await checkPortsFree(devPorts);
@@ -99,8 +108,8 @@ const { result } = concurrently(
       command: `uv run fastapi dev --port ${backendPort}`,
       cwd: BACKEND_DIR,
       env: {
-        // Even an empty HTTP origin must win over backend/.env in --pipeline mode.
-        PIPELINE_HTTP_URL: voiceCheckUrl,
+        // Let the backend expand backend/.env unless we need to override the origin.
+        ...(voiceCheckUrlOverride !== undefined && { PIPELINE_HTTP_URL: voiceCheckUrlOverride }),
         VOICE_CHECK_MOCK: pipeline ? "false" : "true",
         ...(!pipeline && {
           PIPELINE_WS_URL: `ws://localhost:${pipelinePort}`,
@@ -132,13 +141,28 @@ try {
   process.exitCode = 1;
 }
 
+function normalizePipelineEnv(env) {
+  const names = [
+    "PIPELINE_WS_URL", "PIPELINE_HTTP_URL", "PIPELINE_BACKEND_SECRET", "VOICE_CHECK_MOCK",
+    "PIPELINE_SUPABASE_URL",
+  ];
+  for (const key of Object.keys(env)) {
+    const name = key.toUpperCase();
+    if (key === name || !names.includes(name)) continue;
+    // Save the value first: on Windows, both spellings refer to the same variable.
+    const value = env[name] ?? env[key];
+    delete env[key];
+    env[name] = value;
+  }
+}
+
 /**
  * The pipeline address the backend will use with --pipeline: the shell's PIPELINE_WS_URL, else
  * backend/.env's (the backend's settings read them in that order). Stops if it is unset or still the
  * mock's, because then calls would go nowhere or to a mock that is not running.
  */
 function realPipelineUrl(fromFile) {
-  const url = process.env.PIPELINE_WS_URL || fromFile.PIPELINE_WS_URL || "";
+  const url = process.env.PIPELINE_WS_URL ?? fromFile.PIPELINE_WS_URL ?? "";
   let mock = false;
   try {
     const parsed = new URL(url);
@@ -148,16 +172,16 @@ function realPipelineUrl(fromFile) {
   }
   if (!url || mock) {
     fail(
-      `--pipeline uses the pipeline settings in backend/.env, but PIPELINE_WS_URL is ` +
+      `--pipeline uses the shell or backend/.env, but PIPELINE_WS_URL is ` +
         `${url || "(empty)"}${mock ? ", the mock's address" : ""}. Set PIPELINE_WS_URL, ` +
-        "PIPELINE_BACKEND_SECRET and PIPELINE_SUPABASE_URL there as voice-pipeline/dev/POD.md " +
+        "PIPELINE_BACKEND_SECRET and PIPELINE_SUPABASE_URL as voice-pipeline/dev/POD.md " +
         '("With the backend") says, or leave out --pipeline to use the mock.',
     );
   }
-  const secret = process.env.PIPELINE_BACKEND_SECRET || fromFile.PIPELINE_BACKEND_SECRET || "";
+  const secret = process.env.PIPELINE_BACKEND_SECRET ?? fromFile.PIPELINE_BACKEND_SECRET ?? "";
   if (!secret || secret === LOCAL_PIPELINE_SECRET) {
     console.warn(
-      `\n⚠ PIPELINE_BACKEND_SECRET in backend/.env is ${secret ? "still the mock's" : "empty"}. ` +
+      `\n⚠ PIPELINE_BACKEND_SECRET is ${secret ? "still the mock's" : "empty"}. ` +
         "A pod started with pod.py has its own secret (pod.py names it when the pod is ready), " +
         "and the backend refuses the pod's claims unless the two match.",
     );
@@ -165,7 +189,7 @@ function realPipelineUrl(fromFile) {
   return url;
 }
 
-function realVoiceCheckUrl(fromFile) {
+function realVoiceCheckUrlOverride(fromFile) {
   const url = process.env.PIPELINE_HTTP_URL ?? fromFile.PIPELINE_HTTP_URL ?? "";
   let mock = false;
   try {
@@ -174,7 +198,7 @@ function realVoiceCheckUrl(fromFile) {
   } catch {
     // Leave invalid configuration to backend validation.
   }
-  if (url && !mock) return url;
+  if (url && !mock) return undefined;
   console.warn(
     `\n⚠ PIPELINE_HTTP_URL is ${mock ? "the local mock's address" : "empty"}. ` +
       "Calls still work, but adding a voice needs the pod's HTTPS origin in PIPELINE_HTTP_URL " +

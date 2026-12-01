@@ -116,9 +116,10 @@ def test_tunnels_print_the_pod_settings_for_calls_and_enrollment(capsys, monkeyp
     monkeypatch.setattr(tunnels.sys, "argv", ["tunnels.py", "--no-supabase"])
     tunnels.main()
     out = capsys.readouterr().out
-    assert "PIPELINE_WS_URL=wss://<pod id>-8001.proxy.runpod.net" in out
-    assert "PIPELINE_HTTP_URL=https://<pod id>-8001.proxy.runpod.net" in out
-    assert "VOICE_CHECK_MOCK=false" in out
+    lines = [line.strip() for line in out.splitlines()]
+    assert "PIPELINE_WS_URL=wss://<pod id>-8001.proxy.runpod.net" in lines
+    assert "PIPELINE_HTTP_URL=https://<pod id>-8001.proxy.runpod.net" in lines
+    assert "VOICE_CHECK_MOCK=false" in lines
     assert "PIPELINE_SUPABASE_URL=" not in out
 
 

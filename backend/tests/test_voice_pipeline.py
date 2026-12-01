@@ -52,6 +52,7 @@ def test_pipeline_origins(mock, origin, expected):
         (False, "https://@pipeline.example"),
         (False, "https://pipeline.example\\target"),
         (False, "https://pipeline.example\n"),
+        (False, "https://pipeline.example:8443 "),
         (True, "https://pipeline.example"),
         (True, "http://localhost.example"),
         (True, "ftp://localhost"),

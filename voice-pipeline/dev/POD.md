@@ -106,8 +106,8 @@ the local Supabase, not the rest of its API.
    Then stop `npm run dev` with Ctrl+C and start it again as
    `npm run dev -- --pipeline`. It forces `VOICE_CHECK_MOCK=false`. Shell
    settings take precedence over the file. A local mock WebSocket address
-   stops startup. A missing or local mock HTTP origin leaves calls available
-   and voice enrollment unavailable.
+   stops startup. A missing HTTP origin or a literal local mock HTTP origin
+   leaves calls available and voice enrollment unavailable.
 
 5. To test a cloned voice, enroll it as the persona before the call. In
    the backend's `/docs`, authorize with the persona's Supabase access
