@@ -11,12 +11,14 @@ from that conversation (scoring.py), the result is reported, and the
 conversation is cleared.
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import hmac
 import io
 import json
 import logging
@@ -26,19 +28,20 @@ import wave
 from contextlib import aclosing, asynccontextmanager
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from starlette.websockets import WebSocketDisconnect
 
 from .calls import CallReport, CallsUnavailable, VoiceError, fetch_voice, wav_seconds
 from .chunker import SpeechChunker, strip_tags
 from .config import Settings
 from .context import CallContext, CallContextValidationError
-from .models import Models
+from .models import Models, VoiceCheckBusy
 from .parts import Piece, Utterance
 from .prompt import OPENING_NOTE, build_system_prompt, hint_words, prompt_safe
 from .reply_filter import (
     clean_reply, names_and_first_names, only_hesitating, safe_destinations, split_end)
 from .scoring import score_call
+from .voice_check import BUSY_DETAIL, read_request, score
 
 log = logging.getLogger("pipeline.call")
 IN_RATE = 16_000  # microphone audio the client sends
@@ -427,7 +430,8 @@ async def wrap_up(call_id: str, session: CallSession | None, ended_by: str, *,
         log.error("call %s could not be reported: %s", call_id, type(e).__name__)
 
 
-def create_app(models: Models, calls: Any, settings: Settings) -> FastAPI:
+def create_app(models: Models, calls: Any, settings: Settings,
+               voice_check_secret: str = "") -> FastAPI:
     active: set = set()
     finishing: set = set()  # calls that ended and are being scored and reported
 
@@ -441,16 +445,41 @@ def create_app(models: Models, calls: Any, settings: Settings) -> FastAPI:
             await calls.aclose()
 
     app = FastAPI(title="Call audio server", lifespan=lifespan)
-    last_used = [time.monotonic()]  # when an accepted call last started or ended
+    last_used = [time.monotonic()]  # when a call or voice check last started or ended
 
     @app.get("/health")
-    def health() -> dict:
-        # idle_seconds lets a GPU machine shut itself down when nobody is
-        # calling.
-        busy = active or finishing
+    async def health() -> dict:
+        # idle_seconds lets a GPU machine shut itself down when idle.
+        busy = active or finishing or models.voice_check_running
         idle = 0 if busy else int(time.monotonic() - last_used[0])
         return {"status": "ok", "calls": len(active), "voice_engine": models.tts.info.name,
                 "idle_seconds": idle}
+
+    if voice_check_secret:
+        secret = voice_check_secret.encode("utf-8")
+
+        @app.post("/voice-check")
+        async def voice_check(request: Request) -> dict:
+            auth = request.headers.get("authorization", "").encode("latin-1")
+            scheme, _, token = auth.partition(b" ")
+            if scheme.lower() != b"bearer" or not hmac.compare_digest(token, secret):
+                raise HTTPException(401, "Missing or invalid token", headers={"WWW-Authenticate": "Bearer"})
+            script, wav = await read_request(request)
+            if models.voice_check_running:
+                raise HTTPException(503, BUSY_DETAIL)
+
+            last_used[0] = time.monotonic()
+            try:
+                heard = await models.transcribe_recording(wav, lock_seconds=settings.voice_check_lock_seconds)
+                return {"score": score(script, heard),
+                        "model_version": f"{models.stt.model_name}/script-match-v1"}
+            except VoiceCheckBusy:
+                raise HTTPException(503, BUSY_DETAIL) from None
+            except Exception as e:
+                log.error("voice check failed: %s", type(e).__name__)
+            finally:
+                last_used[0] = time.monotonic()
+            raise HTTPException(500, "Voice check failed")
 
     if hasattr(calls, "reports"):
         # Without a backend (calls.DevCalls): serve results the way the

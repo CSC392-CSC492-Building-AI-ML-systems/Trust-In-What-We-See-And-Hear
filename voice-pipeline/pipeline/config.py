@@ -3,6 +3,7 @@
 Model settings live next to each model (stt.py, llm.py, tts/chatterbox.py).
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ class Settings:
     # Longest the LLM may take to score a call after it ends. Past this the
     # call is reported without a result.
     score_timeout_seconds: float = 45.0
+    # Longest an enrollment check waits to acquire the GPU.
+    voice_check_lock_seconds: float = 10.0
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -39,4 +42,5 @@ class Settings:
         return cls(
             max_call_seconds=float(env("PIPELINE_MAX_CALL_SECONDS", "600")),
             max_calls=int(env("PIPELINE_MAX_CALLS", "2")),
+            voice_check_lock_seconds=float(env("PIPELINE_VOICE_CHECK_LOCK_SECONDS", "10")),
         )

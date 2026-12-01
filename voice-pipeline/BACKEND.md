@@ -181,6 +181,65 @@ After `call_ended` the browser polls this until `status` is `completed` or
 `failed`. `mock_server.py` serves sections 1 and 4 with canned data, so the
 frontend can build against them now.
 
+## 5. Checking an enrollment recording: `POST /voice-check`
+
+The backend sends the fresh enrollment script and the exact WAV it intends
+to store. Send `Authorization: Bearer <PIPELINE_BACKEND_SECRET>` and a UTF-8
+JSON object with exactly these two string fields:
+
+```json
+{"script": "<issued script>", "audio_wav": "<standard base64 WAV>"}
+```
+
+The script is 1–1000 characters and must contain 1–100 words after
+normalization. The WAV must use the canonical 44-byte RIFF/WAVE header that
+Python's `wave` module writes, as used by the backend's `audio._wav`. It
+contains a `fmt ` chunk with a 16-byte payload for mono, 16-bit PCM at
+8–48 kHz, followed by one `data` chunk with a duration greater than zero
+and at most 31 seconds. Header sizes must match the file exactly. Extra
+chunks, trailing bytes and WAVE_FORMAT_EXTENSIBLE are rejected. The whole
+body is capped at 4 MiB, including for chunked requests.
+
+```json
+{"score": 0.95, "model_version": "large-v3-turbo/script-match-v1"}
+```
+
+The score is between 0 and 1. The pipeline transcribes without hints,
+normalizes both texts using NFKC and case folding, drops apostrophes, and
+splits words at whitespace, punctuation and hyphens. The score is one minus
+word edit distance divided by the longer word count. Empty or rejected
+speech scores zero. The configured `STT_MODEL` supplies the model name in
+`model_version`. Scripts, enrollment audio and transcripts are kept in
+memory for the check and never logged, returned or written to disk.
+
+| Status | Meaning |
+|---|---|
+| 200 | Check completed. The backend decides whether the score is high enough. |
+| 401 | Bearer token missing or invalid. Auth is checked before the body is read. |
+| 404 | The real route is disabled without a backend secret or in `DevCalls` mode. |
+| 408 | Reading the full request body exceeded 10 seconds. |
+| 413 | Body exceeds 4 MiB. |
+| 422 | Invalid JSON, script, base64 or WAV. |
+| 503 | Another check is running or GPU lock acquisition timed out. The body is `{"detail":{"code":"busy","message":"Voice check is busy. Try again later."}}`. |
+| 500 | Transcription failed. The response is generic and the log records the exception type only. |
+
+The pipeline handles one check at a time. `PIPELINE_VOICE_CHECK_LOCK_SECONDS`
+sets how long that check may wait for the GPU (default 10 seconds). The
+timeout covers lock acquisition only. While a check is waiting or running,
+`/health` reports `idle_seconds: 0`.
+
+The mock uses the same request limits and response fields, without auth.
+Its `model_version` is always `mock`. It waits `MOCK_VOICE_CHECK_DELAY`
+seconds (default 1, finite and nonnegative), then returns
+`MOCK_VOICE_CHECK_SCORE` (default 0.95, finite and between 0 and 1). Setting
+`MOCK_VOICE_CHECK_ERROR=true` returns the 503 response after the delay.
+The error setting defaults to `false`.
+
+A fresh script check helps block ordinary captured recordings during app
+enrollment. A matching script gives no proof of a speaker's identity or
+liveness. Live cloning, splicing and trickery remain possible. The operator
+tool (`DevCalls`) is for test calls only. Keep its link and token private.
+
 ## Settings
 
 | Where | Setting | For |
@@ -188,7 +247,8 @@ frontend can build against them now.
 | backend | pipeline WebSocket address | building `ws_url` |
 | backend | pipeline secret | checking the `Authorization` header |
 | pipeline | `PIPELINE_BACKEND_URL` | where to send claim and result |
-| pipeline | `PIPELINE_BACKEND_SECRET` | the same secret |
+| pipeline | `PIPELINE_BACKEND_SECRET` | the same secret for claims, results and voice checks |
+| pipeline | `PIPELINE_VOICE_CHECK_LOCK_SECONDS` | how long a voice check waits to acquire the GPU |
 
 The pipeline runs on a rented GPU machine, so the backend must be reachable
 from the internet over `https` for this to work. Without
@@ -202,3 +262,4 @@ from the internet over `https` for this to work. Without
 
 AI-assisted documentation (written with Claude Code), cited per the CSC398 AI
 policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.

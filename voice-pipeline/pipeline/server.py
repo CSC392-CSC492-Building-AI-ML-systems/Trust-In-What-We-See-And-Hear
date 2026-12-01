@@ -13,6 +13,7 @@ Settings are environment variables, documented at the top of each module.
                         without the app
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 from __future__ import annotations
@@ -103,7 +104,8 @@ else:
     calls = DevCalls.from_env()
     if not calls.token:
         log.warning("PIPELINE_DEV_TOKEN is not set: every connection will be refused")
-app = create_app(load_models(), calls, Settings.from_env())
+app = create_app(load_models(), calls, Settings.from_env(),
+                 voice_check_secret=calls.secret if isinstance(calls, BackendCalls) else "")
 
 if os.environ.get("PIPELINE_TEST_PAGE"):
     # A browser page for trying calls without the app (testing only): it

@@ -40,7 +40,8 @@ so it is skipped in the backend's environment. Run it where
 
 - **No transcripts.** What was said in a call stays in memory for that call.
   Never write it to disk or to logs. Logs carry timings and counts only, and
-  a test checks this.
+  a test checks this. Enrollment scripts, audio and transcripts stay in
+  memory for the check and must never appear in logs, responses or on disk.
 - **One voice per call.** The voice is prepared from the recording when the
   call connects and dropped when it ends. Never cache it between calls.
 - **The score is checked, not trusted.** The LLM's grade goes through
@@ -52,7 +53,8 @@ so it is skipped in the backend's environment. Run it where
   through `prompt.prompt_safe` before it reaches the LLM prompt.
 - **The protocol is shared.** The frontend builds against `PROTOCOL.md`. Do
   not change a message without updating that file, the mock and the tests
-  together.
+  together. The backend builds against the `/voice-check` contract in
+  `BACKEND.md`. Update the contract, real route, mock and tests together.
 - **Model libraries stay at the edges.** Only `segmenter.py`, `stt.py`,
   `tts/` and `server.py` may import torch, numpy or the model packages.
   `session.py` and the tests must run without them.

@@ -14,14 +14,17 @@ In a classroom test on a laptop microphone, Whisper produced "Thank you.",
     STT_BEAM     default 5
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import re
 import time
+import wave
 
 from faster_whisper import WhisperModel
 
@@ -52,6 +55,7 @@ class RobustSTT:
                  compute_type: str | None = None, beam_size: int = 5, vad: bool = True,
                  min_silence_ms: int = 400, min_speech_s: float = 0.25,
                  max_no_speech_prob: float = 0.6, min_avg_logprob: float = -1.0):
+        self.model_name = model
         self.model = WhisperModel(
             model, device=device,
             compute_type=compute_type or ("float16" if device == "cuda" else "int8"))
@@ -67,6 +71,18 @@ class RobustSTT:
         env = os.environ.get
         return cls(env("STT_MODEL", "large-v3-turbo"), device=env("STT_DEVICE", "cuda"),
                    beam_size=int(env("STT_BEAM", "5")))
+
+    def transcribe_wav(self, wav: bytes) -> Heard:
+        """Transcribe a validated enrollment WAV without call hints."""
+        import numpy as np
+
+        with wave.open(io.BytesIO(wav), "rb") as recording:
+            rate = recording.getframerate()
+            frames = recording.readframes(recording.getnframes())
+        audio = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768
+        at_16k = np.interp(np.arange(0, len(audio), rate / 16000),
+                           np.arange(len(audio)), audio).astype(np.float32)
+        return self.transcribe(at_16k)
 
     def transcribe(self, audio, hint_words: str | None = None) -> Heard:
         """audio: float32 mono numpy array at 16 kHz."""
