@@ -586,6 +586,7 @@ function ActiveCallInterface({
   speakerEnabled,
   onMutedChange,
   onSpeakerChange,
+  onConnected,
   onEnded,
 }: {
   call: ActiveCall;
@@ -594,6 +595,7 @@ function ActiveCallInterface({
   speakerEnabled: boolean;
   onMutedChange: () => void;
   onSpeakerChange: () => void;
+  onConnected: () => void;
   onEnded: (reason: string) => void;
 }) {
   const { connectionState, connectionError, messages, microphoneStream, localSpeechState, hangUp } = useCallConnection({
@@ -602,6 +604,27 @@ function ActiveCallInterface({
     speakerEnabled,
     onEnded,
   });
+
+  useEffect(() => {
+    if (connectionState === "connected") onConnected();
+  }, [connectionState, onConnected]);
+
+  if (connectionState === "connecting" && !connectionError) {
+    return (
+      <section className="page active-call-page call-buffer-page" aria-live="polite" aria-busy="true">
+        <div className="call-buffer-card" role="status">
+          <div className="call-buffer-avatar">
+            <span>{call.callerInitials}</span>
+            <LoaderCircle className="spin" aria-hidden="true" />
+          </div>
+          <h1>Connecting…</h1>
+          <div className="call-buffer-progress">
+            <span /><span /><span />
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="page active-call-page">
@@ -618,7 +641,6 @@ function ActiveCallInterface({
           <time className="call-timer" aria-label={`Call duration ${formatCallDuration(elapsedSeconds)}`}>{formatCallDuration(elapsedSeconds)}</time>
 
           {connectionError && <p className="call-connection-error" role="alert">{connectionError}</p>}
-          {connectionState === "connecting" && !connectionError && <p className="call-connection-status">Preparing the caller…</p>}
           <LiveTranscript messages={messages} localSpeechState={connectionState === "connected" ? localSpeechState : "idle"} />
           <MicrophoneWaveform muted={muted} stream={microphoneStream} />
 
@@ -651,7 +673,7 @@ function ActiveCallInterface({
 
 export function SimulationSetup() {
   const router = useRouter();
-  const { activeCall, elapsedSeconds, startCall, endCall: endActiveCall } = useCallSession();
+  const { activeCall, elapsedSeconds, startCall, startCallTimer, endCall: endActiveCall } = useCallSession();
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [consents, setConsents] = useState<Consent[]>([]);
@@ -843,6 +865,7 @@ export function SimulationSetup() {
         speakerEnabled={speakerEnabled}
         onMutedChange={() => setIsMuted((current) => !current)}
         onSpeakerChange={() => setSpeakerEnabled((current) => !current)}
+        onConnected={startCallTimer}
         onEnded={finishCall}
       />
       {isGeneratingSummary && <section className="summary-generation-page">

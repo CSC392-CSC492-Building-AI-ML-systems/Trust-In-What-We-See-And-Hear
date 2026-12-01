@@ -1,4 +1,5 @@
 import { PrivacyPolicyAcceptance } from "@/components/privacy-policy-acceptance";
+import { SetupSignOut } from "@/components/setup-sign-out";
 import { ShieldCheck } from "lucide-react";
 
 export default function PrivacyPolicyPage() {
@@ -9,6 +10,7 @@ export default function PrivacyPolicyPage() {
           <ShieldCheck aria-hidden="true" />
           <span>ScamAI</span>
         </div>
+        <SetupSignOut />
       </header>
 
       <section className="onboarding-content" aria-labelledby="privacy-title">

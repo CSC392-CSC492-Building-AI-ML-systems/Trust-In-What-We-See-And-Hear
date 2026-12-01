@@ -1,4 +1,5 @@
 import { OnboardingForm } from "@/components/onboarding-form";
+import { SetupSignOut } from "@/components/setup-sign-out";
 import { ShieldCheck } from "lucide-react";
 
 export default function OnboardingPage() {
@@ -9,6 +10,7 @@ export default function OnboardingPage() {
           <ShieldCheck aria-hidden="true" />
           <span>ScamAI</span>
         </div>
+        <SetupSignOut />
       </header>
 
       <section className="onboarding-content" aria-labelledby="onboarding-title">

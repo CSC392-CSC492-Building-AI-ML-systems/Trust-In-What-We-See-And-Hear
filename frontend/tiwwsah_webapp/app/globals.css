@@ -86,9 +86,13 @@ button { cursor: pointer; }
 
 /* Onboarding */
 .onboarding-page { min-height: 100vh; padding: 0 28px 48px; background: radial-gradient(circle at 85% 5%, rgba(102,85,255,.12), transparent 27%), var(--canvas); }
-.onboarding-header { display: flex; width: min(1120px, 100%); min-height: 82px; margin: 0 auto; align-items: center; border-bottom: 1px solid var(--line); }
+.onboarding-header { display: flex; width: min(1120px, 100%); min-height: 82px; margin: 0 auto; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
 .onboarding-brand { display: flex; align-items: center; gap: 9px; color: var(--ink); font-size: 18px; font-weight: 800; }
 .onboarding-brand svg { width: 26px; height: 26px; color: var(--violet-600); }
+.onboarding-sign-out { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; padding: 0 13px; border: 1px solid #d9deeb; border-radius: 9px; color: #606a82; background: rgba(255,255,255,.75); font-size: 12px; font-weight: 700; cursor: pointer; transition: border-color 140ms ease, color 140ms ease, background 140ms ease; }
+.onboarding-sign-out:hover:not(:disabled) { border-color: #b9b0ff; color: var(--violet-600); background: white; }
+.onboarding-sign-out:disabled { cursor: wait; opacity: .65; }
+.onboarding-sign-out svg { width: 16px; height: 16px; }
 .onboarding-content { width: min(860px, 100%); margin: 0 auto; padding-top: clamp(48px, 8vh, 82px); }
 .onboarding-intro { text-align: center; }
 .onboarding-kicker { margin: 0 0 10px !important; color: var(--violet-600) !important; font-size: 11px !important; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
@@ -457,6 +461,14 @@ fieldset.onboarding-field { min-width: 0; margin: 0; padding: 0; border: 0; }
 @keyframes active-call-enter { from { opacity: 0; } to { opacity: 1; } }
 @keyframes active-call-content-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 .active-call-header, .call-interface { width: min(1180px, 100%); margin-right: auto; margin-left: auto; }
+.call-buffer-page { display: grid; place-items: center; }
+.call-buffer-card { display: grid; width: min(440px, calc(100vw - 40px)); padding: 42px 38px; justify-items: center; border: 1px solid rgba(255,255,255,.09); border-radius: 22px; background: rgba(17,34,61,.72); box-shadow: 0 30px 90px rgba(0,0,0,.2); text-align: center; backdrop-filter: blur(16px); animation: summary-card-enter 520ms cubic-bezier(.22,.75,.28,1) both; }
+.call-buffer-avatar { position: relative; display: grid; width: 92px; height: 92px; margin-bottom: 22px; place-items: center; border: 1px solid rgba(184,176,255,.32); border-radius: 28px; color: #ddd9ff; background: linear-gradient(145deg, rgba(102,85,255,.3), rgba(86,116,210,.17)); box-shadow: 0 0 48px rgba(102,85,255,.2); }
+.call-buffer-avatar span { font-size: 26px; font-weight: 850; letter-spacing: .04em; }.call-buffer-avatar svg { position: absolute; right: -8px; bottom: -8px; width: 27px; height: 27px; padding: 6px; border-radius: 50%; color: white; background: #6655ff; box-shadow: 0 6px 18px rgba(102,85,255,.36); }
+.call-buffer-card .eyebrow { margin: 0; color: #aaa0ff; }.call-buffer-card h1 { margin: 7px 0 8px; color: white; font-size: 25px; letter-spacing: -.025em; }.call-buffer-card > p:not(.eyebrow) { margin: 0; color: #aeb8ce; font-size: 10px; }
+.call-buffer-progress { display: flex; height: 28px; margin-top: 24px; align-items: center; gap: 6px; }.call-buffer-progress span { width: 7px; height: 7px; border-radius: 50%; background: #9d91ff; animation: call-buffer-dot 1.1s ease-in-out infinite; }.call-buffer-progress span:nth-child(2) { animation-delay: 140ms; }.call-buffer-progress span:nth-child(3) { animation-delay: 280ms; }
+.call-buffer-card small { margin-top: 8px; color: #8997b2; font-size: 9px; }
+@keyframes call-buffer-dot { 0%, 65%, 100% { opacity: .3; transform: translateY(0); } 32% { opacity: 1; transform: translateY(-5px); } }
 .active-call-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .active-call-header h1 { margin: 0; color: white; }
 .active-call-header .eyebrow { color: #a99fff !important; }
