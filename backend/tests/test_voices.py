@@ -1,9 +1,12 @@
 """Tests for the voice endpoints and audio decoding (app/modules/voices).
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 import array
+import asyncio
+import base64
 import io
 import json
 import math
@@ -13,9 +16,11 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import wave
 import zlib
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -24,6 +29,7 @@ import anyio
 import anyio.to_thread
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from app.core import clock
 from app.integrations.supabase import SupabaseStorage, get_supabase_storage
@@ -46,6 +52,14 @@ pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg i
 AUDIO = Path(__file__).parent / "fixtures" / "audio"  # seven-second recordings
 ME = UUID(int=1)  # matches the test_user fixture
 VOICE_ID = UUID(int=400)
+SCRIPT_ID = UUID(int=401)
+NEW_SCRIPT_ID = UUID(int=402)
+SCRIPT = "ScriptSentinel for the enrollment recording."
+USED_AT = "2026-11-10T12:00:00.123456+00:00"
+MODEL_VERSION = "large-v3-turbo/script-match-v1"
+PIPELINE_SECRET = "PipelineSecretSentinel"
+VOICE_URL = "/api/v1/users/me/voice"
+SCRIPT_URL = f"{VOICE_URL}/script"
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 OLD_SAMPLE = f"{ME}/old.wav"
 OLD_MODEL = f"{ME}/old.pt"
@@ -116,6 +130,7 @@ def stored_samples(data: bytes) -> array.array:
 
 
 def voice_row(**changes):
+    path = changes.get("sample_storage_path", f"{ME}/new.wav")
     return {
         "id": str(VOICE_ID),
         "status": "ready",
@@ -123,7 +138,9 @@ def voice_row(**changes):
         "sample_duration_seconds": 20.0,
         "voice_owner_consent_at": "2026-11-10T12:00:00+00:00",
         "updated_at": "2026-11-10T12:00:00+00:00",
-        "sample_storage_path": f"{ME}/new.wav",
+        "sample_storage_path": path,
+        "script_checked_path": path,
+        "script_check_model": MODEL_VERSION,
         "model_storage_path": None,
         **changes,
     }
@@ -208,7 +225,34 @@ def storage():
 
 
 @pytest.fixture
-def voice_client(application, db_client, storage):
+def voice_check(application, db_client):
+    class FakeVoiceCheck:
+        def __init__(self):
+            self.requests = []
+            self.reply = lambda request: httpx.Response(
+                200, json={"score": 0.7, "model_version": MODEL_VERSION}
+            )
+
+        async def __call__(self, request):
+            self.requests.append(request)
+            reply = self.reply(request)
+            return await reply if asyncio.iscoroutine(reply) else reply
+
+    settings = application.state.settings
+    settings.pipeline_http_url = "https://pipeline.example"
+    settings.pipeline_backend_secret = SecretStr(PIPELINE_SECRET)
+    check = FakeVoiceCheck()
+    transport = httpx.MockTransport(check)
+    http_client = httpx.AsyncClient(transport=transport, follow_redirects=False, trust_env=False)
+    original_client = application.state.voice_check_client
+    application.state.voice_check_client = http_client
+    yield check
+    application.state.voice_check_client = original_client
+    db_client.portal.call(http_client.aclose)
+
+
+@pytest.fixture
+def voice_client(application, db_client, storage, voice_check):
     async def override():
         transport = httpx.MockTransport(storage)
         async with httpx.AsyncClient(transport=transport) as http_client:
@@ -219,11 +263,15 @@ def voice_client(application, db_client, storage):
     application.dependency_overrides.pop(get_supabase_storage, None)
 
 
-def upload(client, data=None, owner_consent="true", content_type="audio/wav"):
+def upload(
+    client, data=None, owner_consent="true", content_type="audio/wav", *, db=None, script_id=SCRIPT_ID
+):
+    if db is not None:
+        db.on("PATCH", "voice_scripts", rows({"text": SCRIPT, "used_at": USED_AT}))
     return client.put(
-        "/api/v1/users/me/voice",
+        VOICE_URL,
         files={"audio": ("sample.wav", wav(20) if data is None else data, content_type)},
-        data={"owner_consent": owner_consent},
+        data={"owner_consent": owner_consent, "script_id": str(script_id)},
     )
 
 
@@ -487,6 +535,7 @@ def test_ffmpeg_rejection_is_bad_audio(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     assert audio_module._run([sys.executable, "-c", "raise SystemExit(1)"]) is False
 
+
 def test_ffmpeg_is_stopped_if_it_cannot_be_watched(monkeypatch):
     started = []
     popen = subprocess.Popen
@@ -700,14 +749,109 @@ def test_owner_is_freed_when_the_upload_is_cancelled():
 
     run_async(scenario)
 
+# POST /users/me/voice/script
+
+
+def issued_script(request, script_id=SCRIPT_ID):
+    values = body(request)
+    return rows({"id": str(script_id), "text": values["text"], "expires_at": values["expires_at"]}, status=201)
+
+
+def queue_issuance(db, insert=issued_script, supersede=None):
+    db.on("DELETE", "voice_scripts", rows())
+    db.on("GET", "voice_scripts", rows())
+    db.on("PATCH", "voice_scripts", rows({"id": str(SCRIPT_ID)}) if supersede is None else supersede)
+    db.on("POST", "voice_scripts", insert)
+
+
+def test_issue_script_prunes_counts_and_supersedes(voice_client, db, voice_check):
+    queue_issuance(db)
+    response = voice_client.post(SCRIPT_URL)
+
+    assert response.status_code == 201
+    result = response.json()
+    assert result["id"] == str(SCRIPT_ID)
+    assert result["expires_at"] == "2026-11-10T12:10:00Z"
+    assert 33 <= len(result["text"].split()) <= 36
+    prune, count, supersede, insert = db.requests
+    assert [r.method for r in db.requests] == ["DELETE", "GET", "PATCH", "POST"]
+    assert all(r.url.path == "/rest/v1/voice_scripts" for r in db.requests)
+    assert dict(prune.url.params) == {
+        "user_id": f"eq.{ME}", "created_at": "lt.2026-11-09T12:00:00.000000Z", "select": "id",
+    }
+    assert dict(count.url.params) == {
+        "user_id": f"eq.{ME}", "created_at": "gte.2026-11-10T11:00:00.000000Z",
+        "select": "id", "limit": "1", "offset": "9",
+    }
+    assert dict(supersede.url.params) == {
+        "user_id": f"eq.{ME}", "used_at": "is.null", "select": "id",
+    }
+    assert body(supersede) == {"used_at": "now"}
+    assert body(insert) == {
+        "user_id": str(ME), "text": result["text"], "expires_at": "2026-11-10T12:10:00.000000Z",
+    }
+    assert voice_check.requests == []
+
+
+def test_issuance_stops_at_the_hourly_limit(application, voice_client, db):
+    application.state.settings.voice_scripts_per_hour = 1
+    db.on("DELETE", "voice_scripts", rows())
+    db.on("GET", "voice_scripts", rows({"id": str(SCRIPT_ID)}))
+    response = voice_client.post(SCRIPT_URL)
+    assert response.status_code == 429
+    assert response.json()["detail"]["code"] == "too_many_voice_scripts"
+    assert db.sent("GET", "voice_scripts")[0].url.params["offset"] == "0"
+
+
+@pytest.mark.parametrize(
+    ("pg_code", "constraint", "code"),
+    [
+        ("23503", "voice_scripts_user_id_fkey", "profile_required"),
+        ("23505", "voice_scripts_one_unused_per_user", "script_changed"),
+    ],
+)
+def test_issue_script_conflicts(voice_client, db, pg_code, constraint, code):
+    queue_issuance(db, postgres_error(pg_code, constraint))
+    response = voice_client.post(SCRIPT_URL)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == code
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [("pipeline_http_url", None), ("pipeline_backend_secret", None), ("pipeline_backend_secret", SecretStr(""))],
+)
+def test_unconfigured_check_stops_issue_and_upload_before_decoding(
+    application, voice_client, db, storage, voice_check, monkeypatch, setting, value
+):
+    setattr(application.state.settings, setting, value)
+
+    async def decode(*args, **kwargs):
+        pytest.fail("Voice upload decoded audio without a configured check.")
+
+    monkeypatch.setattr(application.state.audio_decoder, "decode", decode)
+    for response in (voice_client.post(SCRIPT_URL), upload(voice_client, owner_consent="false")):
+        assert response.status_code == 503
+        assert response.json()["detail"]["code"] == "voice_check_unavailable"
+    assert db.requests == storage.requests == voice_check.requests == []
+
+
 # PUT /users/me/voice
 
 
-def test_first_upload(voice_client, db, storage):
+def test_first_upload(voice_client, db, storage, voice_check):
     db.on("GET", "voices", rows())
-    db.on("POST", "voices", rows(voice_row(), status=201))
+    db.on("POST", "voices", lambda request: rows(voice_row(**body(request)), status=201))
 
-    response = upload(voice_client)
+    def check(request):
+        assert storage.requests == []
+        assert [(r.method, r.url.path) for r in db.requests] == [
+            ("GET", "/rest/v1/voices"), ("PATCH", "/rest/v1/voice_scripts"),
+        ]
+        return httpx.Response(200, json={"score": 0.7, "model_version": MODEL_VERSION})
+
+    voice_check.reply = check
+    response = upload(voice_client, db=db)
 
     assert response.status_code == 200
     data = response.json()
@@ -722,17 +866,36 @@ def test_first_upload(voice_client, db, storage):
     row = body(db.sent("POST", "voices")[0])
     assert row["user_id"] == str(ME)
     assert row["sample_storage_path"] == new_path
+    assert row["script_checked_path"] == new_path
+    assert row["script_check_model"] == MODEL_VERSION
+    assert "script_checked_path" not in data and "script_check_model" not in data
     assert row["sample_duration_seconds"] == pytest.approx(20.0)
     # No training step, so the voice can be used at once.
     assert row["status"] == "ready"
     assert row["voice_owner_consent_at"] == "2026-11-10T12:00:00.000000Z"
     assert set(storage.objects[SAMPLES]) == {new_path}
 
+    [claim] = db.sent("PATCH", "voice_scripts")
+    assert dict(claim.url.params) == {
+        "id": f"eq.{SCRIPT_ID}",
+        "user_id": f"eq.{ME}",
+        "used_at": "is.null",
+        "expires_at": "gt.now",
+        "select": "text,used_at",
+    }
+    assert body(claim) == {"used_at": "now"}
+    [checked] = voice_check.requests
+    assert checked.url == "https://pipeline.example/voice-check"
+    assert checked.headers["authorization"] == f"Bearer {PIPELINE_SECRET}"
+    assert set(body(checked)) == {"script", "audio_wav"}
+    assert body(checked)["script"] == SCRIPT
+    assert base64.b64decode(body(checked)["audio_wav"], validate=True) == stored.content
+
 
 def test_format_comes_from_contents_not_the_client(voice_client, db, storage):
     db.on("GET", "voices", rows())
     db.on("POST", "voices", rows(voice_row(), status=201))
-    assert upload(voice_client, content_type="audio/mpeg").status_code == 200
+    assert upload(voice_client, content_type="audio/mpeg", db=db).status_code == 200
     assert storage.uploads[0].headers["Content-Type"] == "audio/wav"
 
 
@@ -740,7 +903,9 @@ def test_browser_recording_is_stored_as_wav(application, voice_client, db, stora
     application.state.settings.voice_sample_min_seconds = 5  # the fixtures are 7 s
     db.on("GET", "voices", rows())
     db.on("POST", "voices", rows(voice_row(), status=201))
-    response = upload(voice_client, (AUDIO / "voice.webm").read_bytes(), content_type="audio/webm")
+    response = upload(
+        voice_client, (AUDIO / "voice.webm").read_bytes(), content_type="audio/webm", db=db
+    )
     assert response.status_code == 200
     [stored] = storage.uploads
     assert stored.headers["Content-Type"] == "audio/wav"
@@ -767,7 +932,7 @@ def test_replacing_a_sample_deletes_older_files(voice_client, db, storage):
     db.on("GET", "voices", rows(existing))
     db.on("PATCH", "voices", rows(voice_row()))
 
-    response = upload(voice_client)
+    response = upload(voice_client, db=db)
 
     assert response.status_code == 200
     request = db.sent("PATCH", "voices")[0]
@@ -776,6 +941,8 @@ def test_replacing_a_sample_deletes_older_files(voice_client, db, storage):
     assert request.url.params["user_id"] == f"eq.{ME}"
     values = body(request)
     assert values["status"] == "ready"
+    assert values["sample_storage_path"] == values["script_checked_path"]
+    assert values["script_check_model"] == MODEL_VERSION
     assert values["model_storage_path"] is None
     assert values["error_message"] is None
     assert set(storage.objects[SAMPLES]) == {
@@ -793,7 +960,7 @@ def test_replacing_deletes_the_replaced_files_even_if_recent(voice_client, db, s
     existing = voice_row(sample_storage_path=recent, model_storage_path=f"{ME}/recent.pt")
     db.on("GET", "voices", rows(existing))
     db.on("PATCH", "voices", rows(voice_row()))
-    assert upload(voice_client).status_code == 200
+    assert upload(voice_client, db=db).status_code == 200
     assert set(storage.objects[SAMPLES]) == {storage.uploaded_path()}
     assert storage.objects[MODELS] == {}
 
@@ -805,27 +972,42 @@ def test_upload_keeps_recent_unreferenced_files(voice_client, db, storage):
     storage.put(SAMPLES, f"{ME}/old-leftover.wav", created_at="2026-11-10T11:30:00+00:00")
     db.on("GET", "voices", rows())
     db.on("POST", "voices", rows(voice_row(), status=201))
-    assert upload(voice_client).status_code == 200
+    assert upload(voice_client, db=db).status_code == 200
     assert set(storage.objects[SAMPLES]) == {storage.uploaded_path(), f"{ME}/pending.wav"}
 
 
-def test_concurrent_replacement_is_409_and_cleans_up(voice_client, db, storage):
+def test_concurrent_replacement_is_409_and_cleans_up(voice_client, db, storage, voice_check):
     storage.put(SAMPLES, OLD_SAMPLE)
-    db.on("GET", "voices", rows(voice_row(sample_storage_path=OLD_SAMPLE)))
-    db.on("PATCH", "voices", rows())
+    current = voice_row(sample_storage_path=OLD_SAMPLE)
+    db.on("GET", "voices", rows(current))
+    newer_path = f"{ME}/concurrent.wav"
 
-    response = upload(voice_client)
+    def check(request):
+        current["sample_storage_path"] = newer_path
+        storage.put(SAMPLES, newer_path)
+        return httpx.Response(200, json={"score": 1, "model_version": MODEL_VERSION})
+
+    def compare_and_swap(request):
+        assert current["sample_storage_path"] == newer_path
+        assert request.url.params["sample_storage_path"] == f"eq.{OLD_SAMPLE}"
+        return rows()
+
+    voice_check.reply = check
+    db.on("PATCH", "voices", compare_and_swap)
+
+    response = upload(voice_client, db=db)
 
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "voice_changed"
-    # The new file is removed; the old one is kept because the database still uses it.
-    assert set(storage.objects[SAMPLES]) == {OLD_SAMPLE}
+    # The rejected upload removes only its own file.
+    assert set(storage.objects[SAMPLES]) == {OLD_SAMPLE, newer_path}
+    assert len(db.sent("PATCH", "voice_scripts")) == 1
 
 
 def test_concurrent_first_upload_is_409(voice_client, db, storage):
     db.on("GET", "voices", rows())
     db.on("POST", "voices", postgres_error("23505", "voices_user_id_key"))
-    response = upload(voice_client)
+    response = upload(voice_client, db=db)
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "voice_changed"
     assert storage.objects[SAMPLES] == {}
@@ -834,7 +1016,7 @@ def test_concurrent_first_upload_is_409(voice_client, db, storage):
 def test_upload_without_profile_is_409(voice_client, db, storage):
     db.on("GET", "voices", rows())
     db.on("POST", "voices", postgres_error("23503", "voices_user_id_fkey"))
-    response = upload(voice_client)
+    response = upload(voice_client, db=db)
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "profile_required"
     assert storage.objects[SAMPLES] == {}
@@ -845,7 +1027,7 @@ def test_unknown_database_outcome_keeps_the_new_file(voice_client, db, storage):
     # A later upload or delete sweeps it if it is unused.
     db.on("GET", "voices", rows())
     db.on("POST", "voices", httpx.Response(503))
-    response = upload(voice_client)
+    response = upload(voice_client, db=db)
     assert response.status_code == 503
     assert set(storage.objects[SAMPLES]) == {storage.uploaded_path()}
 
@@ -857,7 +1039,7 @@ def test_missing_bucket_on_upload_is_503(voice_client, db, storage, caplog):
     # For example, migration 0004 was never applied.
     db.on("GET", "voices", rows())
     storage.fail_upload = BUCKET_NOT_FOUND
-    response = upload(voice_client)
+    response = upload(voice_client, db=db)
     assert response.status_code == 503
     assert response.json() == {"detail": "A backend service is unavailable. Try again later."}
     assert db.sent("POST", "voices") == []
@@ -875,7 +1057,7 @@ def test_missing_bucket_on_delete_is_503(voice_client, db, storage):
 def test_storage_failure_writes_nothing(voice_client, db, storage):
     db.on("GET", "voices", rows())
     storage.fail_upload = httpx.Response(503)
-    response = upload(voice_client)
+    response = upload(voice_client, db=db)
     assert response.status_code == 503
     assert db.sent("POST", "voices") == []
 
@@ -885,7 +1067,7 @@ def test_cleanup_failure_does_not_fail_the_upload(voice_client, db, storage):
     db.on("GET", "voices", rows(voice_row(sample_storage_path=OLD_SAMPLE)))
     db.on("PATCH", "voices", rows(voice_row()))
     storage.fail_remove = httpx.Response(503)
-    assert upload(voice_client).status_code == 200
+    assert upload(voice_client, db=db).status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -918,7 +1100,7 @@ def test_invalid_uploads_store_nothing(voice_client, db, storage, kwargs, status
 def test_uploads_at_the_limits_are_accepted(voice_client, db, storage, seconds, amplitude):
     db.on("GET", "voices", rows())
     db.on("POST", "voices", rows(voice_row(), status=201))
-    assert upload(voice_client, wav(seconds, amplitude=amplitude)).status_code == 200
+    assert upload(voice_client, wav(seconds, amplitude=amplitude), db=db).status_code == 200
 
 
 def test_second_upload_while_the_first_is_decoding_is_429(application, voice_client, db, storage):
@@ -940,10 +1122,272 @@ def test_too_large_upload_is_413(application, voice_client, db, storage):
 
 def test_upload_requires_owner_consent_field(voice_client, db, storage):
     response = voice_client.put(
-        "/api/v1/users/me/voice", files={"audio": ("sample.wav", wav(10), "audio/wav")}
+        VOICE_URL,
+        files={"audio": ("sample.wav", wav(10), "audio/wav")},
+        data={"script_id": str(SCRIPT_ID)},
     )
     assert response.status_code == 422
     assert storage.requests == []
+
+
+@pytest.mark.parametrize("script_id", [None, SCRIPT])
+def test_upload_requires_a_script_uuid(voice_client, db, storage, script_id):
+    data = {"owner_consent": "true"}
+    if script_id is not None:
+        data["script_id"] = script_id
+    response = voice_client.put(
+        VOICE_URL, files={"audio": ("sample.wav", wav(10))}, data=data,
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "script_id"]
+    assert SCRIPT not in response.text
+    assert db.requests == storage.requests == []
+
+
+def test_unusable_script_never_reaches_the_checker(voice_client, db, storage, voice_check):
+    db.on("GET", "voices", rows())
+    db.on("PATCH", "voice_scripts", rows())
+    response = upload(voice_client)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "script_unusable"
+    assert storage.requests == voice_check.requests == []
+
+
+def test_mismatch_consumes_script_without_replacing_voice(voice_client, db, storage, voice_check):
+    storage.put(SAMPLES, OLD_SAMPLE)
+    db.on("GET", "voices", rows(voice_row(sample_storage_path=OLD_SAMPLE)))
+    voice_check.reply = lambda request: httpx.Response(
+        200, json={"score": 0.6999, "model_version": MODEL_VERSION},
+    )
+    response = upload(voice_client, db=db)
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "script_mismatch"
+    assert "score" not in response.text and "0.6999" not in response.text
+    assert SCRIPT not in response.text
+    assert storage.requests == []
+    assert set(storage.objects[SAMPLES]) == {OLD_SAMPLE}
+    assert len(db.sent("PATCH", "voice_scripts")) == 1
+    assert not db.sent("PATCH", "voices")
+
+
+def test_outage_restores_the_exact_claim_once(voice_client, db, storage, voice_check, caplog):
+    def outage(request):
+        sensitive = f"{SCRIPT} {PIPELINE_SECRET} {body(request)['audio_wav'][:60]} 0.123456"
+        raise httpx.ReadError(sensitive, request=request)
+
+    voice_check.reply = outage
+    db.on("GET", "voices", rows())
+    db.on(
+        "PATCH", "voice_scripts",
+        rows({"text": SCRIPT, "used_at": USED_AT}), rows({"id": str(SCRIPT_ID)}),
+    )
+    response = upload(voice_client)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "voice_check_unavailable"
+    _, restore = db.sent("PATCH", "voice_scripts")
+    assert dict(restore.url.params) == {
+        "id": f"eq.{SCRIPT_ID}", "user_id": f"eq.{ME}", "used_at": f"eq.{USED_AT}", "select": "id",
+    }
+    assert b"%2B00%3A00" in restore.url.query
+    assert body(restore) == {"used_at": None}
+    assert "ReadError" in caplog.text
+    sentinels = (SCRIPT, PIPELINE_SECRET, body(voice_check.requests[0])["audio_wav"][:60], "0.123456")
+    for sentinel in sentinels:
+        assert sentinel not in caplog.text and sentinel not in response.text
+    assert storage.requests == []
+
+
+def test_ambiguous_claim_is_never_restored(voice_client, db, storage, voice_check):
+    db.on("GET", "voices", rows())
+    db.on("PATCH", "voice_scripts", httpx.Response(503))
+    response = upload(voice_client)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "voice_check_unavailable"
+    assert len(db.sent("PATCH", "voice_scripts")) == 1
+    assert voice_check.requests == storage.requests == []
+
+
+def test_cancellation_leaves_the_claim_used(application, voice_client, db, storage, voice_check):
+    async def cancel(request):
+        raise asyncio.CancelledError
+
+    async def send():
+        transport = httpx.ASGITransport(app=application)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            with pytest.raises(asyncio.CancelledError):
+                await client.put(
+                    VOICE_URL,
+                    files={"audio": ("sample.wav", wav(20))},
+                    data={"owner_consent": "true", "script_id": str(SCRIPT_ID)},
+                )
+
+    db.on("GET", "voices", rows())
+    db.on("PATCH", "voice_scripts", rows({"text": SCRIPT, "used_at": USED_AT}))
+    voice_check.reply = cancel
+    voice_client.portal.call(send)
+    assert len(db.sent("PATCH", "voice_scripts")) == 1
+    assert len(voice_check.requests) == 1
+    assert storage.requests == []
+
+
+@pytest.mark.parametrize("newer", ["absent", "used", "unused"])
+def test_concurrent_claim_and_restore(voice_client, db, storage, voice_check, caplog, newer):
+    checking = threading.Event()
+    release = threading.Event()
+    used = {f"eq.{SCRIPT_ID}": None}
+
+    def update_script(request):
+        params = request.url.params
+        assert params["user_id"] == f"eq.{ME}"
+        if "id" not in params:  # supersede
+            assert params["used_at"] == "is.null"
+            assert all(value is not None for value in used.values())
+            return rows()
+        key = params["id"]
+        if params["used_at"] == "is.null":
+            assert params["expires_at"] == "gt.now"
+            assert body(request) == {"used_at": "now"}
+            if key not in used or used[key] is not None:
+                return rows()
+            used[key] = USED_AT
+            return rows({"text": SCRIPT, "used_at": USED_AT})
+        assert params["used_at"] == f"eq.{used[key]}"
+        assert body(request) == {"used_at": None}
+        if None in used.values():
+            return postgres_error("23505", "voice_scripts_one_unused_per_user")
+        used[key] = None
+        return rows({"id": key.removeprefix("eq.")})
+
+    def insert_newer(request):
+        key = f"eq.{NEW_SCRIPT_ID}"
+        assert key not in used and None not in used.values()
+        used[key] = None
+        return issued_script(request, NEW_SCRIPT_ID)
+
+    async def check(request):
+        if len(voice_check.requests) == 1:
+            checking.set()
+            assert await asyncio.to_thread(release.wait, 10)
+            return httpx.Response(503)
+        return httpx.Response(200, json={"score": 0, "model_version": MODEL_VERSION})
+
+    voice_check.reply = check
+    db.on("GET", "voices", rows(), rows())
+    db.on("PATCH", "voice_scripts", update_script, update_script)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        first = executor.submit(upload, voice_client)
+        try:
+            assert checking.wait(10)
+            second = upload(voice_client)
+            assert second.status_code == 409
+            assert second.json()["detail"]["code"] == "script_unusable"
+            assert len(voice_check.requests) == 1
+            assert storage.requests == []
+            if newer != "absent":
+                queue_issuance(db, insert_newer, update_script)
+                assert voice_client.post(SCRIPT_URL).status_code == 201
+            if newer == "used":
+                db.on("GET", "voices", rows())
+                db.on("PATCH", "voice_scripts", update_script)
+                assert upload(voice_client, script_id=NEW_SCRIPT_ID).status_code == 400
+            db.on("PATCH", "voice_scripts", update_script)
+        finally:
+            release.set()
+        response = first.result(timeout=10)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "voice_check_unavailable"
+    assert used[f"eq.{SCRIPT_ID}"] == (USED_AT if newer == "unused" else None)
+    assert ("SupabaseConflictError" in caplog.text) == (newer == "unused")
+
+    db.on("GET", "voices", rows())
+    db.on("PATCH", "voice_scripts", update_script)
+    retry = upload(voice_client)
+    assert retry.status_code == (409 if newer == "unused" else 400)
+    assert storage.requests == []
+
+
+def test_mock_upload_uses_no_bearer_and_saves_mock_evidence(
+    application, voice_client, db, storage, voice_check
+):
+    settings = application.state.settings
+    settings.voice_check_mock = True
+    settings.pipeline_http_url = "http://pipeline:8001"
+    voice_check.reply = lambda request: httpx.Response(200, json={"score": 1, "model_version": "mock"})
+    db.on("GET", "voices", rows())
+    db.on("POST", "voices", lambda request: rows(voice_row(**body(request)), status=201))
+
+    response = upload(voice_client, db=db)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ready"
+    assert voice_check.requests[0].url == "http://pipeline:8001/voice-check"
+    assert "authorization" not in voice_check.requests[0].headers
+    saved = body(db.sent("POST", "voices")[0])
+    assert saved["script_check_model"] == "mock"
+    assert saved["script_checked_path"] == storage.uploaded_path()
+
+
+@pytest.mark.parametrize(("mock_mode", "model"), [(False, "mock"), (True, MODEL_VERSION)])
+def test_wrong_model_mode_restores_script(
+    application, voice_client, db, storage, voice_check, mock_mode, model,
+):
+    settings = application.state.settings
+    settings.voice_check_mock = mock_mode
+    if mock_mode:
+        settings.pipeline_http_url = "http://pipeline:8001"
+    voice_check.reply = lambda request: httpx.Response(
+        200, json={"score": 1, "model_version": model},
+    )
+    db.on("GET", "voices", rows())
+    db.on(
+        "PATCH", "voice_scripts",
+        rows({"text": SCRIPT, "used_at": USED_AT}), rows({"id": str(SCRIPT_ID)}),
+    )
+    response = upload(voice_client)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "voice_check_unavailable"
+    assert body(db.sent("PATCH", "voice_scripts")[1]) == {"used_at": None}
+    assert storage.requests == []
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_delete_during_voice_check(voice_client, db, storage, voice_check, existing):
+    checking = threading.Event()
+    release = threading.Event()
+    old_voice = rows(voice_row(sample_storage_path=OLD_SAMPLE)) if existing else rows()
+    if existing:
+        storage.put(SAMPLES, OLD_SAMPLE)
+        db.on("DELETE", "voices", rows({"id": str(VOICE_ID)}))
+        db.on("PATCH", "voices", rows())
+    else:
+        db.on("POST", "voices", lambda request: rows(voice_row(**body(request)), status=201))
+    db.on("GET", "voices", old_voice, old_voice, rows())
+
+    async def check(request):
+        checking.set()
+        assert await asyncio.to_thread(release.wait, 10)
+        return httpx.Response(200, json={"score": 1, "model_version": MODEL_VERSION})
+
+    voice_check.reply = check
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(upload, voice_client, db=db)
+        try:
+            assert checking.wait(10)
+            assert storage.requests == []
+            assert voice_client.delete(VOICE_URL).status_code == 204
+        finally:
+            release.set()
+        response = pending.result(timeout=10)
+
+    assert len(db.sent("PATCH", "voice_scripts")) == 1
+    if existing:
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "voice_changed"
+        assert db.sent("PATCH", "voices")[0].url.params["sample_storage_path"] == f"eq.{OLD_SAMPLE}"
+        assert not storage.objects[SAMPLES]
+    else:
+        assert response.status_code == 200
+        assert set(storage.objects[SAMPLES]) == {storage.uploaded_path()}
 
 
 # GET and DELETE /users/me/voice
@@ -961,6 +1405,29 @@ def test_get_voice(voice_client, db):
         "updated_at": "2026-11-10T12:00:00Z",
     }
     assert db.sent("GET", "voices")[0].url.params["user_id"] == f"eq.{ME}"
+
+
+@pytest.mark.parametrize(
+    ("changes", "mock", "expected"),
+    [
+        ({}, False, "ready"),
+        ({"sample_storage_path": "", "script_checked_path": ""}, False, "failed"),
+        ({"script_checked_path": None, "script_check_model": None}, False, "failed"),
+        ({"script_checked_path": OLD_SAMPLE}, False, "failed"),
+        ({"script_check_model": ""}, False, "failed"),
+        ({"script_check_model": "mock"}, False, "failed"),
+        ({"script_check_model": "mock"}, True, "ready"),
+    ],
+)
+def test_get_voice_checks_approval_for_its_current_path(
+    application, voice_client, db, changes, mock, expected
+):
+    application.state.settings.voice_check_mock = mock
+    db.on("GET", "voices", rows(voice_row(**changes)))
+    response = voice_client.get(VOICE_URL)
+    assert response.status_code == 200
+    assert response.json()["status"] == expected
+    assert response.json()["error_message"] == ("Record your voice again" if expected == "failed" else None)
 
 
 def test_get_missing_voice_is_404(voice_client, db):
