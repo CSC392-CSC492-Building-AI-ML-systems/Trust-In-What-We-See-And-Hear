@@ -1,9 +1,6 @@
 # Trust In What We See And Hear
 
-A web app for practising how to spot voice-cloning scams. Scammers now clone the voice of someone
-you know from a few seconds of audio and call asking for money or personal details. This app lets
-you hear what that sounds like safely: a friend agrees to have their voice cloned, and you take a
-simulated scam call "from them" in your browser, then get a score and feedback on how you handled
+A web app for practising how to spot voice-cloning scams. Scammers now clone the voice of someone you know from a few seconds of audio and call asking for money or personal details. This app lets you hear what that sounds like safely: a friend agrees to have their voice cloned, and you take a simulated scam call "from them" in your browser, then get a score and feedback on how you handled
 it.
 
 ## How it works
@@ -19,9 +16,7 @@ it.
 6. **Get feedback**: whether you recognised the scam, what you gave away, and which tactics were
    used.
 
-Privacy is built in: no call transcripts are kept (the conversation exists only in memory during
-the call), a voice is only used with a consent for that call, and the caller never speaks real
-payment details.
+Privacy is built in: no call transcripts are kept (the conversation exists only in memory during the call), a voice is only used with a consent for that call, and the caller never speaks real payment details.
 
 ## Architecture
 
@@ -32,23 +27,19 @@ Browser ──► Frontend (Next.js) ──► Backend API (FastAPI) ──► S
 ```
 
 The voice pipeline runs on a rented GPU: speech recognition with faster-whisper, the caller's
-replies from an LLM served with vLLM, and voice cloning with Ming-3.0-tts (or Chatterbox). A mock
-of it speaks the same protocol without a GPU, for development and for deployments without one.
+replies from an LLM served with vLLM, and voice cloning with Ming-3.0-tts (or Chatterbox). A mock of it speaks the same protocol without a GPU, for development and for deployments without one.
 
 ## Deployment
 
-The app isn't running online at the moment, but the code is ready to deploy as a web application
-with no servers to manage:
+The app isn't running online at the moment, but the code is ready to deploy as a web application with no servers to manage:
 
 - **Frontend** on [Vercel](https://vercel.com), which can redeploy it on every push to `main`.
 - **Backend API** and the mock voice pipeline on
   [Google Cloud Run](https://cloud.google.com/run), deployed with one script
-  (`deploy/deploy-cloud-run.sh`). Cloud Run scales to zero when idle, so light use stays within its
-  free tier.
+  (`deploy/deploy-cloud-run.sh`). Cloud Run scales to zero when idle, so light use stays within its free tier.
 - **Database, sign-in and voice recordings** in a hosted [Supabase](https://supabase.com) project,
   whose migrations are applied automatically when merged into `main`.
-- **The real voice pipeline** on a GPU rented from RunPod when needed, since a GPU is billed by the
-  hour.
+- **The real voice pipeline** on a GPU rented from RunPod when needed, since a GPU is billed by the hour.
 
 To deploy it, follow **[deploy/README.md](deploy/README.md)**: step-by-step instructions,
 settings, costs and troubleshooting.
