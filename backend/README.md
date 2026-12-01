@@ -62,8 +62,10 @@ up and keeps the old voice. Unknown, expired, used or other users' scripts get t
 `409 script_unusable` response. If the pipeline check is unavailable, the backend tries
 once to restore the claim. A newer unused script can prevent restoration. Cancellation,
 an uncertain claim and a save failure after a pass can leave the script used. Deleting an
-existing voice during a check makes the replacement return `409 voice_changed`. Deleting
-when no voice exists can finish while a first upload is still in progress.
+existing voice during a check makes the replacement return `409 voice_changed`. An upload
+that found no voice before its check can still save its checked sample after a deletion,
+even if the deletion removed a newer sample. Wait for all uploads to finish before deleting,
+then refresh voice status.
 
 Set `PIPELINE_HTTP_URL` to the pipeline's bare HTTPS origin and set
 `PIPELINE_BACKEND_SECRET` to the same secret as the pipeline. For local mock enrollment,

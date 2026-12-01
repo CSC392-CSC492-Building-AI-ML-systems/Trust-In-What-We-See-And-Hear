@@ -60,8 +60,9 @@ GPU request itself. Keep the pipeline origin and shared secret in server setting
    | No voice (`404 voice_not_found` on GET, `null` in the profile) | Offer to start enrollment. |
 
 5. `DELETE /api/v1/users/me/voice` needs no body. `204 No Content` means no voice was found or
-   deletion succeeded. Refresh the voice status afterward. A deletion that finds no voice may
-   finish while a first upload is still in progress, so wait for the upload before deleting it.
+   deletion succeeded. An upload that found no voice before its check can still save its checked
+   sample afterward, even if this request deleted a newer sample. Wait for all uploads to finish
+   before deleting, then refresh voice status.
 
 Feature errors use `detail.code` and `detail.message`. Shared auth and service errors can have a
 string `detail`, and field validation returns a list in `detail`.

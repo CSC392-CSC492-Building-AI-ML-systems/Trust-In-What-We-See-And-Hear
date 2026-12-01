@@ -26,7 +26,7 @@ POOLS = {
         "island village prairie bridge farm orchard plaza square stadium"
     ).split(),
     "setting": (
-        "quiet crowded distant shady sunny overgrown muddy familiar busy beautiful peaceful "
+        "quiet crowded distant shady pleasant overgrown muddy familiar busy beautiful peaceful "
         "popular remote empty windy open pretty sheltered foggy hidden bright lively"
     ).split(),
     "produce": (
@@ -75,14 +75,14 @@ FRAMES = (
     "Our {feeling} {person} met {person} for {activity} near the {setting} {place}.",
     "I noticed {food_quality} {produce} beside {color} {object} near the {setting} {place}.",
     "What about {activity} with {feeling} {person} by the {setting} {place} after {activity}?",
-    "The {animal_quality} {animal} wandered between the {setting} {place} and that {setting} {place}.",
-    "The {person} left {color} {object} and {color} {clothes} there after {activity}.",
+    "The {animal_quality} {animal} wandered between the {setting} {place} and the {setting} {place}.",
+    "The {person} left {color} {object} and {color} {clothes} behind after {activity}.",
     "I spotted {animal_quality} {animal} near the {setting} {place} and the {setting} {place}.",
     "The {person} tried {activity} and {activity} and felt {feeling}, {feeling}, and {feeling}.",
     "Help yourself to {food_quality} {produce} or {food_quality} {produce} near the {color} {object}.",
     "Have {animal_quality} {animal} noticed the {animal_quality} {animal} near the {setting} {place} yet?",
     "Our {person} prefer {activity} over {activity} when feeling {feeling}, {feeling}, or {feeling}.",
-    "Meet {feeling} {person} near the {setting} {place} after {activity} and {activity}.",
+    "Join {feeling} {person} near the {setting} {place} after {activity} and {activity}.",
     "Keep the {color} {clothes} beside these {color} {object} with those {color} {clothes}.",
     "Take {food_quality} {produce} to those {feeling} {person} near the {setting} {place}.",
     "Those {animal_quality} {animal} looked {animal_quality} beside {animal_quality} {animal} near the {setting} {place}.",
@@ -93,7 +93,7 @@ FRAMES = (
     "We watched {animal_quality} {animal} and {animal_quality} {animal} from the {setting} {place}.",
     "We can get {food_quality} {produce} or {food_quality} {produce} near the {setting} {place}.",
     "I noticed {color} {object}, {color} {object}, and {color} {object} near the {place}.",
-    "Some {feeling} {person} come here for {activity}, {activity}, {activity}, and {activity}.",
+    "Some {feeling} {person} gather together for {activity}, {activity}, {activity}, and {activity}.",
     "The {animal_quality} {animal} stayed near the {animal_quality} {animal} beside the {setting} {place}.",
     "Do {color} {clothes} belong with the {color} {clothes} or the {color} {clothes}?",
     "Meeting the {person} for {activity} leaves me {feeling}, {feeling}, {feeling}, and {feeling}.",

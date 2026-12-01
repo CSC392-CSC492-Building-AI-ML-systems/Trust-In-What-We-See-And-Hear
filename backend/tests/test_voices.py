@@ -34,6 +34,7 @@ from pydantic import SecretStr
 from app.core import clock
 from app.integrations.supabase import SupabaseStorage, get_supabase_storage
 from app.modules.voices import audio as audio_module
+from app.modules.voices import router as voices_router
 from app.modules.voices.audio import (
     EARLIEST_CUT_SECONDS,
     MAX_REFERENCE_SECONDS,
@@ -793,6 +794,21 @@ def test_issue_script_prunes_counts_and_supersedes(voice_client, db, voice_check
     assert voice_check.requests == []
 
 
+def test_issue_script_uses_system_random(voice_client, db, monkeypatch):
+    generate_script = voices_router.generate_script
+    generators = []
+
+    def record_rng(rng):
+        generators.append(rng)
+        return generate_script(rng)
+
+    monkeypatch.setattr(voices_router, "generate_script", record_rng)
+    queue_issuance(db)
+    assert voice_client.post(SCRIPT_URL).status_code == 201
+    [rng] = generators
+    assert isinstance(rng, random.SystemRandom)
+
+
 def test_issuance_stops_at_the_hourly_limit(application, voice_client, db):
     application.state.settings.voice_scripts_per_hour = 1
     db.on("DELETE", "voice_scripts", rows())
@@ -817,9 +833,28 @@ def test_issue_script_conflicts(voice_client, db, pg_code, constraint, code):
     assert response.json()["detail"]["code"] == code
 
 
+@pytest.mark.parametrize("insert", [
+    pytest.param(httpx.Response(400, json={"message": "Insert failed"}), id="database-error"),
+    pytest.param(rows({"id": str(SCRIPT_ID)}, status=201), id="invalid-row"),
+])
+def test_issue_script_fails_when_the_insert_is_unusable(voice_client, db, insert):
+    queue_issuance(db, insert)
+    response = voice_client.post(SCRIPT_URL)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "voice_check_unavailable"
+
+
 @pytest.mark.parametrize(
     ("setting", "value"),
-    [("pipeline_http_url", None), ("pipeline_backend_secret", None), ("pipeline_backend_secret", SecretStr(""))],
+    [
+        ("pipeline_http_url", None),
+        ("pipeline_backend_secret", None),
+        ("pipeline_backend_secret", SecretStr("")),
+        pytest.param("pipeline_backend_secret", SecretStr("café"), id="non-ascii"),
+        pytest.param("pipeline_backend_secret", SecretStr("test\tsecret"), id="control"),
+        pytest.param("pipeline_backend_secret", SecretStr(" test-secret"), id="leading-space"),
+        pytest.param("pipeline_backend_secret", SecretStr("test-secret "), id="trailing-space"),
+    ],
 )
 def test_unconfigured_check_stops_issue_and_upload_before_decoding(
     application, voice_client, db, storage, voice_check, monkeypatch, setting, value
@@ -830,7 +865,11 @@ def test_unconfigured_check_stops_issue_and_upload_before_decoding(
         pytest.fail("Voice upload decoded audio without a configured check.")
 
     monkeypatch.setattr(application.state.audio_decoder, "decode", decode)
-    for response in (voice_client.post(SCRIPT_URL), upload(voice_client, owner_consent="false")):
+    for response in (
+        upload(voice_client, data=b"audio"),
+        voice_client.post(SCRIPT_URL),
+        upload(voice_client, owner_consent="false"),
+    ):
         assert response.status_code == 503
         assert response.json()["detail"]["code"] == "voice_check_unavailable"
     assert db.requests == storage.requests == voice_check.requests == []
@@ -839,9 +878,14 @@ def test_unconfigured_check_stops_issue_and_upload_before_decoding(
 # PUT /users/me/voice
 
 
-def test_first_upload(voice_client, db, storage, voice_check):
+@pytest.mark.parametrize(("saved_model", "expected"), [(MODEL_VERSION, "ready"), ("mock", "failed")])
+def test_first_upload(voice_client, db, storage, voice_check, saved_model, expected):
     db.on("GET", "voices", rows())
-    db.on("POST", "voices", lambda request: rows(voice_row(**body(request)), status=201))
+
+    def save(request):
+        return rows(voice_row(**{**body(request), "script_check_model": saved_model}), status=201)
+
+    db.on("POST", "voices", save)
 
     def check(request):
         assert storage.requests == []
@@ -855,7 +899,8 @@ def test_first_upload(voice_client, db, storage, voice_check):
 
     assert response.status_code == 200
     data = response.json()
-    assert data["status"] == "ready"
+    assert data["status"] == expected
+    assert data["error_message"] == ("Record your voice again" if expected == "failed" else None)
     assert "sample_storage_path" not in data and "model_storage_path" not in data
 
     [stored] = storage.uploads
@@ -999,6 +1044,9 @@ def test_concurrent_replacement_is_409_and_cleans_up(voice_client, db, storage, 
 
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "voice_changed"
+    assert response.json()["detail"]["message"] == (
+        "Your voice changed during the upload. Request a new script and make a new recording."
+    )
     # The rejected upload removes only its own file.
     assert set(storage.objects[SAMPLES]) == {OLD_SAMPLE, newer_path}
     assert len(db.sent("PATCH", "voice_scripts")) == 1
@@ -1197,9 +1245,25 @@ def test_outage_restores_the_exact_claim_once(voice_client, db, storage, voice_c
     assert storage.requests == []
 
 
-def test_ambiguous_claim_is_never_restored(voice_client, db, storage, voice_check):
+@pytest.mark.parametrize("claim", [
+    pytest.param(httpx.Response(503), id="upstream-unavailable"),
+    pytest.param(httpx.Response(400, json={"message": "Claim failed"}), id="database-error"),
+    pytest.param(rows({"text": SCRIPT, "used_at": USED_AT}, {"text": SCRIPT, "used_at": USED_AT}),
+                 id="multiple-rows"),
+    pytest.param(rows({"used_at": USED_AT}), id="missing-text"),
+    pytest.param(rows({"text": 123, "used_at": USED_AT}), id="non-string-text"),
+    pytest.param(rows({"text": SCRIPT}), id="missing-used-at"),
+    pytest.param(rows({"text": SCRIPT, "used_at": 123}), id="non-string-used-at"),
+    pytest.param(rows({"text": SCRIPT, "used_at": "not a timestamp"}), id="invalid-used-at"),
+    pytest.param(rows({"text": SCRIPT, "used_at": "2026-11-10T12:00:00"}), id="no-timezone"),
+])
+def test_ambiguous_claim_is_never_restored(voice_client, db, storage, voice_check, claim):
+    def check(request):
+        pytest.fail("An unusable claim reached the voice checker.")
+
+    voice_check.reply = check
     db.on("GET", "voices", rows())
-    db.on("PATCH", "voice_scripts", httpx.Response(503))
+    db.on("PATCH", "voice_scripts", claim)
     response = upload(voice_client)
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "voice_check_unavailable"
@@ -1312,6 +1376,7 @@ def test_mock_upload_uses_no_bearer_and_saves_mock_evidence(
     settings = application.state.settings
     settings.voice_check_mock = True
     settings.pipeline_http_url = "http://pipeline:8001"
+    settings.pipeline_backend_secret = None
     voice_check.reply = lambda request: httpx.Response(200, json={"score": 1, "model_version": "mock"})
     db.on("GET", "voices", rows())
     db.on("POST", "voices", lambda request: rows(voice_row(**body(request)), status=201))
@@ -1415,8 +1480,11 @@ def test_get_voice(voice_client, db):
         ({"script_checked_path": None, "script_check_model": None}, False, "failed"),
         ({"script_checked_path": OLD_SAMPLE}, False, "failed"),
         ({"script_check_model": ""}, False, "failed"),
+        pytest.param({"script_check_model": 123}, False, "failed", id="non-string-model"),
         ({"script_check_model": "mock"}, False, "failed"),
         ({"script_check_model": "mock"}, True, "ready"),
+        pytest.param({"script_check_model": " mock "}, False, "failed", id="padded-mock-in-real-mode"),
+        ({"script_check_model": " mock "}, True, "ready"),
     ],
 )
 def test_get_voice_checks_approval_for_its_current_path(
@@ -1463,6 +1531,7 @@ def test_delete_during_a_replacement_is_409(voice_client, db, storage):
     response = voice_client.delete("/api/v1/users/me/voice")
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "voice_changed"
+    assert response.json()["detail"]["message"] == "Your voice changed during deletion. Retry the deletion."
     # The replaced sample is no longer referenced; the replacement is kept.
     assert set(storage.objects[SAMPLES]) == {f"{ME}/replacement.wav"}
 

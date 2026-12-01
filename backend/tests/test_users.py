@@ -44,6 +44,7 @@ APPROVED_VOICE = {
     "script_checked_path": f"{USER_ID}/sample.wav",
     "script_check_model": "large-v3-turbo/script-match-v1",
 }
+MOCK_APPROVED_VOICE = {**APPROVED_VOICE, "script_check_model": "mock"}
 
 
 def unique_violation(constraint):
@@ -108,12 +109,16 @@ def test_get_profile_marks_verified_users(users_client, supabase_db):
     assert users_client.get("/api/v1/users/me").json()["verified"] is True
 
 
-@pytest.mark.parametrize("voice", [APPROVED_VOICE, [APPROVED_VOICE]])
-def test_get_profile_includes_voice_status(users_client, supabase_db, voice):
+@pytest.mark.parametrize(("voice", "expected"), [
+    (APPROVED_VOICE, "ready"),
+    ([APPROVED_VOICE], "ready"),
+    pytest.param(MOCK_APPROVED_VOICE, "failed", id="mock-approved"),
+])
+def test_get_profile_includes_voice_status(users_client, supabase_db, voice, expected):
     row = {**PROFILE_ROW, "voice": voice}
     supabase_db.handler = lambda request: httpx.Response(200, json=[row])
     response = users_client.get("/api/v1/users/me")
-    assert response.json()["voice_status"] == "ready"
+    assert response.json()["voice_status"] == expected
     assert (
         "voice:voices(status,sample_storage_path,script_checked_path,script_check_model)"
         in supabase_db.requests[0].url.params["select"]
@@ -126,8 +131,8 @@ def test_get_profile_includes_voice_status(users_client, supabase_db, voice):
         (None, False, None),
         ([], False, None),
         ({"status": "ready", "sample_storage_path": "legacy.wav"}, False, "failed"),
-        ({**APPROVED_VOICE, "script_check_model": "mock"}, False, "failed"),
-        ({**APPROVED_VOICE, "script_check_model": "mock"}, True, "ready"),
+        (MOCK_APPROVED_VOICE, False, "failed"),
+        (MOCK_APPROVED_VOICE, True, "ready"),
     ],
 )
 def test_patch_profile_reports_effective_voice_status(
@@ -170,7 +175,11 @@ def test_onboarding_creates_profile(users_client, supabase_db):
     assert row["privacy_policy_accepted_at"]
 
 
-@pytest.mark.parametrize(("voice", "expected"), [(None, None), ({"status": "ready"}, "failed")])
+@pytest.mark.parametrize(("voice", "expected"), [
+    (None, None),
+    ({"status": "ready"}, "failed"),
+    pytest.param(MOCK_APPROVED_VOICE, "failed", id="mock-approved"),
+])
 def test_onboarding_reports_effective_voice_status(users_client, supabase_db, test_user, voice, expected):
     test_user.user_metadata = {"display_name": {"first_name": "Alex", "last_name": "Morgan"}}
     supabase_db.handler = lambda request: httpx.Response(201, json=[{**PROFILE_ROW, "voice": voice}])

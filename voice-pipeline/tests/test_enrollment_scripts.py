@@ -41,17 +41,25 @@ def test_frame_and_pool_sizes():
         assert 2 * len(SLOT.findall(frame)) >= count
 
     rng = Random(SAMPLE_SEED)
+    replay = Random()
     for _ in range(100):
+        replay.setstate(rng.getstate())
+        frames = replay.sample(FRAMES, 3)
+        template = words(" ".join(SLOT.sub("slot", frame) for frame in frames))
         script = generate_script(rng)
-        assert 33 <= len(words(script)) <= 36
+        spoken = words(script)
+        assert 33 <= len(spoken) <= 36
         assert len(script) <= 1000
+        slots = [word for marker, word in zip(template, spoken, strict=True) if marker == "slot"]
+        assert all(spoken.count(word) == 1 for word in slots)
+        assert 2 * len(slots) >= len(spoken)
 
 
 def test_scripts_avoid_ambiguous_words():
     banned = set((
         "gray grey harbor harbour colorful colourful neighbors neighbours mangoes mangos "
         "deer dear beach beech sweet suite scarves jeans sewing writing passed great seen see "
-        "toward blueberries blackberries today yesterday tomorrow"
+        "toward blueberries blackberries today yesterday tomorrow sunny there meet here blue"
     ).split())
     vocabulary = {word for pool in POOLS.values() for word in pool}
     vocabulary.update(word for frame in FRAMES for word in words(SLOT.sub("", frame)))

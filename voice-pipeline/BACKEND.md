@@ -80,7 +80,8 @@ to `in_progress` with `started_at`, and answers:
 - `voice_url`: a signed Supabase Storage link to the persona's
   `voices.sample_storage_path`, valid for at least 60 seconds, or `null` when
   the persona has no usable voice (never recorded, uploading, failed or
-  deleted). With `null` the pipeline uses its default voice,
+  deleted), or the sample is unapproved or was approved only by the mock.
+  With `null` the pipeline uses its default voice,
   `voices/default.wav`. It must be
   `https` (plain `http` is accepted only from `localhost`, for a local
   Supabase) and a WAV of at most 25 MB (the upload endpoint already makes mono

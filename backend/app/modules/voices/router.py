@@ -69,6 +69,10 @@ PROFILE_REQUIRED = ("profile_required", "Finish onboarding first.")
 SCRIPT_UNUSABLE = ("script_unusable", "This script is unavailable. Request a new script.")
 SCRIPT_CHANGED = ("script_changed", "Another request changed your script. Request a new script.")
 TOO_MANY_SCRIPTS = ("too_many_voice_scripts", "Too many scripts requested. Try again later.")
+UPLOAD_VOICE_CHANGED = (
+    "voice_changed", "Your voice changed during the upload. Request a new script and make a new recording.",
+)
+DELETE_VOICE_CHANGED = ("voice_changed", "Your voice changed during deletion. Retry the deletion.")
 # Far longer than an upload request normally takes, so a file this old with no
 # record pointing to it is a leftover. Not a hard guarantee: a request that
 # keeps making slow progress could take longer.
@@ -153,7 +157,7 @@ async def issue_voice_script(
             status.HTTP_409_CONFLICT,
             PROFILE_REQUIRED,
             SCRIPT_UNUSABLE,
-            ("voice_changed", "Another upload or deletion changed the voice. Retry the request."),
+            UPLOAD_VOICE_CHANGED,
         ),
         error_responses(
             status.HTTP_413_CONTENT_TOO_LARGE,
@@ -205,6 +209,10 @@ async def upload_voice_sample(
     script before anything is stored. A mismatch uses the script up and
     leaves any existing sample in place. A successful replacement deletes
     the previous sample and anything derived from it.
+
+    An upload that found no voice before its check can still save its checked
+    sample after a deletion, even if the deletion removed a newer sample.
+    Wait for all uploads to finish before deleting, then refresh voice status.
     """
     settings: Settings = request.app.state.settings
     if not owner_consent:
@@ -337,7 +345,7 @@ async def get_voice(request: Request, user: CurrentUser, supabase_db: SupabaseDb
     status_code=status.HTTP_204_NO_CONTENT,
     responses=error_responses(
         status.HTTP_409_CONFLICT,
-        ("voice_changed", "An upload changed the voice at the same time; retry."),
+        DELETE_VOICE_CHANGED,
     ),
 )
 async def delete_voice(
@@ -349,8 +357,10 @@ async def delete_voice(
     fails, it returns `503` and keeps the record, so retrying finishes the
     deletion. It also deletes files failed earlier requests left behind, once
     they are older than a few minutes (newer ones may belong to an upload
-    still in progress). If there is no voice yet, deletion does not stop a
-    first upload that is in progress.
+    still in progress). An upload that found no voice before its check can
+    still save its checked sample after this request, even if this request
+    removed a newer sample. Wait for all uploads to finish before deleting,
+    then refresh voice status.
     """
     settings: Settings = request.app.state.settings
     voice = await _find_voice(supabase_db, user.user_id)
@@ -372,7 +382,7 @@ async def delete_voice(
             "id",
         )
         if not deleted:
-            _voice_changed()
+            api_error(status.HTTP_409_CONFLICT, *DELETE_VOICE_CHANGED)
 
     current = await _find_voice(supabase_db, user.user_id)
     keep = set() if current is None else {
@@ -444,7 +454,7 @@ async def _insert_voice(
         api_error(status.HTTP_409_CONFLICT, *PROFILE_REQUIRED)
     except SupabaseConflictError as exc:
         if exc.constraint == ONE_VOICE_PER_USER_CONSTRAINT:
-            _voice_changed()
+            api_error(status.HTTP_409_CONFLICT, *UPLOAD_VOICE_CHANGED)
         raise
 
 
@@ -468,7 +478,7 @@ async def _replace_voice(
         VOICE_COLUMNS,
     )
     if not rows:
-        _voice_changed()
+        api_error(status.HTTP_409_CONFLICT, *UPLOAD_VOICE_CHANGED)
     return rows[0]
 
 
@@ -524,11 +534,3 @@ def _to_voice(row: dict[str, Any], *, allow_mock: bool) -> VoiceResponse:
 
 def _voice_not_found() -> NoReturn:
     api_error(status.HTTP_404_NOT_FOUND, "voice_not_found", "You have not uploaded a voice yet.")
-
-
-def _voice_changed() -> NoReturn:
-    api_error(
-        status.HTTP_409_CONFLICT,
-        "voice_changed",
-        "Your voice changed while this request was in progress. Try again.",
-    )

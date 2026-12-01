@@ -48,7 +48,7 @@ def test_pipeline_origins(mock, origin, expected):
         (False, "https://pipeline.example//"),
         (False, "https://pipeline.example?"),
         (False, "https://pipeline.example/#"),
-        (False, "https://user:secret@pipeline.example"),
+        pytest.param(False, "https://user:secret@pipeline.example", id="credentials"),
         (False, "https://@pipeline.example"),
         (False, "https://pipeline.example\\target"),
         (False, "https://pipeline.example\n"),
@@ -61,8 +61,9 @@ def test_pipeline_origins(mock, origin, expected):
     ],
 )
 def test_invalid_pipeline_origins_fail_settings_validation(mock, origin):
-    with pytest.raises(ValidationError, match="pipeline_http_url"):
+    with pytest.raises(ValidationError, match="pipeline_http_url") as error:
         Settings(_env_file=None, voice_check_mock=mock, pipeline_http_url=origin)
+    assert "secret" not in str(error.value)
 
 
 @pytest.mark.parametrize(
@@ -96,6 +97,7 @@ def test_voice_client_has_its_own_pool_and_ignores_proxies(application, monkeypa
             assert client._transport_for_url(url) is client._transport
             assert shared._transport_for_url(url) is not shared._transport
             assert not client.follow_redirects
+            assert client.timeout == httpx.Timeout(None)
             assert not client.is_closed
         assert client.is_closed
 
@@ -137,6 +139,21 @@ def test_checker_refuses_invalid_results_and_wrong_model_modes(mock, status_code
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
             checker = VoiceChecker(client, "https://pipeline.example", "secret", mock, 1)
+            with pytest.raises(VoiceCheckUnavailableError):
+                await checker.check("Read this script aloud.", b"wav")
+
+    asyncio.run(run())
+
+
+def test_checker_response_recursion_error_is_unavailable():
+    class UnparseableResponse(httpx.Response):
+        def json(self, **kwargs):
+            raise RecursionError
+
+    async def run():
+        transport = httpx.MockTransport(lambda request: UnparseableResponse(200))
+        async with httpx.AsyncClient(transport=transport) as client:
+            checker = VoiceChecker(client, "https://pipeline.example", "secret", False, 1)
             with pytest.raises(VoiceCheckUnavailableError):
                 await checker.check("Read this script aloud.", b"wav")
 
