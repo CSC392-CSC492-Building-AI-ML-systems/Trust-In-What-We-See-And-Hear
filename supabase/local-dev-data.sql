@@ -6,12 +6,13 @@
 --
 -- Two signed-up, onboarded friends (password `demo-password`), each with a usable consent to the
 -- other's voice, and one scenario, so POST /api/v1/calls works straight away.
--- The voices are marked ready without a stored recording; upload one through
--- PUT /api/v1/users/me/voice to test anything that reads the audio.
+-- Seeded voices have no recording or script approval, so calls use the default
+-- voice. To enroll a sample, request a script and upload a recording that matches it.
 --
 -- One DO block because `supabase db query` runs a single statement.
 --
 -- AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+-- AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 
 do $$
 begin
