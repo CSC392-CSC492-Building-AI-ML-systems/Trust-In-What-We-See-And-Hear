@@ -92,7 +92,7 @@ pieces.
 A piece with `text` starts a new chunk of the reply, and each chunk ends on
 a sentence. Chunks are voiced separately with little silence at their ends,
 so when one is ready before the previous one finishes playing, leave a short
-pause before it (the app and `dev/call.html` use 0.35 s). Without it the
+pause before it (the app and `dev/call.html` use 0.15 s). Without it the
 sentences run together. Play pieces with empty `text` straight after the
 previous one.
 

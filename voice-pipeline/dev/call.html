@@ -253,7 +253,7 @@ function showResult(s, waited) {
 // Each audio message is one WAV file; queue them back to back, with a short
 // pause before a piece that starts a new chunk (it has text), so sentences
 // voiced separately do not run together (PROTOCOL.md, "Audio formats").
-const SENTENCE_GAP = 0.35;
+const SENTENCE_GAP = 0.15;
 async function play(b64, beginsChunk) {
   if (!actx) return;  // the call has already ended
   const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));

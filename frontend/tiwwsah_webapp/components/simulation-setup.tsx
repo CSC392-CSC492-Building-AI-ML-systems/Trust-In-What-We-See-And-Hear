@@ -94,7 +94,7 @@ const CALL_AMBIENCE_LEVEL = 0.015;
 // Least silence before a piece that starts a new chunk of the reply (a piece
 // with text). Each chunk is voiced separately and ends on a sentence, so when
 // the next chunk is ready early the sentences would otherwise run together.
-const SENTENCE_GAP_SECONDS = 0.35;
+const SENTENCE_GAP_SECONDS = 0.15;
 const MINIMUM_SUMMARY_BUFFER_MS = 8_000;
 const SUMMARY_POLL_INTERVAL_MS = 1_500;
 const SUMMARY_WAIT_TIMEOUT_MS = 20_000;
