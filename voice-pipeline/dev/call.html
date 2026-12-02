@@ -190,7 +190,7 @@ async function handle(m) {
     say('you', 'You: ' + (m.text || '(not understood)'));
   } else if (m.type === 'audio') {
     if (m.text) say('caller', 'Caller: ' + m.text);
-    await play(m.audio);
+    await play(m.audio, Boolean(m.text));
     setState('Caller speaking');
   } else if (m.type === 'turn_done') {
     // Tell the server once this turn's audio has finished playing.
@@ -250,15 +250,18 @@ function showResult(s, waited) {
   $('result').replaceChildren(dl);
 }
 
-// Each audio message is one WAV file; queue them back to back.
-async function play(b64) {
+// Each audio message is one WAV file; queue them back to back, with a short
+// pause before a piece that starts a new chunk (it has text), so sentences
+// voiced separately do not run together (PROTOCOL.md, "Audio formats").
+const SENTENCE_GAP = 0.35;
+async function play(b64, beginsChunk) {
   if (!actx) return;  // the call has already ended
   const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   const buffer = await actx.decodeAudioData(bytes.buffer);
   const source = actx.createBufferSource();
   source.buffer = buffer;
   source.connect(actx.destination);
-  const start = Math.max(actx.currentTime + 0.02, playHead);
+  const start = Math.max(actx.currentTime + 0.02, playHead + (beginsChunk ? SENTENCE_GAP : 0));
   source.start(start);
   playHead = start + buffer.duration;
 }

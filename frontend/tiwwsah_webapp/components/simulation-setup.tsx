@@ -1,6 +1,6 @@
 "use client";
 
-// AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+// AI-assisted code (written with Codex and Claude Code), cited per the CSC398 AI policy.
 
 import { apiFetch } from "@/lib/api-fetch";
 import { formatCallDuration, useCallSession } from "@/components/call-session-provider";
@@ -91,6 +91,10 @@ type ServerMessage = {
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 const PAGE_SIZE = 100;
 const CALL_AMBIENCE_LEVEL = 0.015;
+// Least silence before a piece that starts a new chunk of the reply (a piece
+// with text). Each chunk is voiced separately and ends on a sentence, so when
+// the next chunk is ready early the sentences would otherwise run together.
+const SENTENCE_GAP_SECONDS = 0.35;
 const MINIMUM_SUMMARY_BUFFER_MS = 8_000;
 const SUMMARY_POLL_INTERVAL_MS = 1_500;
 const SUMMARY_WAIT_TIMEOUT_MS = 20_000;
@@ -350,7 +354,7 @@ function useCallConnection({
       source.start();
     }
 
-    function queueChunk(encodedAudio: string, beginsTurn: boolean): Promise<void> {
+    function queueChunk(encodedAudio: string, beginsTurn: boolean, beginsSentence: boolean): Promise<void> {
       if (!speakerRef.current || disposed) return Promise.resolve();
 
       let resolvePlayback!: () => void;
@@ -384,8 +388,10 @@ function useCallConnection({
         // chunks to arrive and decode. Without this small prebuffer, Drama's
         // first chunk can finish before its second chunk is ready.
         const earliestStart = outputContext.currentTime + (beginsTurn ? 0.18 : 0.012);
+        // A new chunk keeps a short pause after the previous one. Pieces of
+        // the same chunk (Drama's stream) stay back to back.
         const continuousStart = !beginsTurn && nextPlaybackAtRef.current > 0
-          ? nextPlaybackAtRef.current
+          ? nextPlaybackAtRef.current + (beginsSentence ? SENTENCE_GAP_SECONDS : 0)
           : earliestStart;
         const startAt = Math.max(earliestStart, continuousStart);
         const endAt = startAt + buffer.duration;
@@ -499,7 +505,7 @@ function useCallConnection({
         if (message.audio) {
           const beginsTurn = queuedTurnRef.current !== message.turn_id;
           queuedTurnRef.current = message.turn_id;
-          const chunkPlayback = queueChunk(message.audio, beginsTurn);
+          const chunkPlayback = queueChunk(message.audio, beginsTurn, Boolean(message.text));
           playbackRef.current = playbackRef.current
             .then(() => chunkPlayback)
             .catch(() => setConnectionError("A caller audio segment could not be played."));
