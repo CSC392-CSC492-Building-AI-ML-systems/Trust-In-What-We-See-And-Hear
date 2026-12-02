@@ -200,15 +200,26 @@ class CallSession:
         self.ending = self.ending or ended
 
     async def say(self, turn_id: int, chunks: AsyncIterator[str]) -> None:
-        """Voice text chunks and send the audio pieces."""
+        """Voice text chunks and send the audio pieces.
+
+        Logs one timing line per chunk (numbers only). `wait` is how long
+        the browser waits for this chunk after the previous one ends, by
+        when its first piece was sent: above 0 the chunk was late (a pause
+        from making the speech), below 0 it was early (the player then adds
+        its own short pause, PROTOCOL.md "Audio formats").
+        """
         seq = 0
+        began = time.monotonic()
+        played_until = None  # when the browser will have played what was sent
         async with aclosing(chunks) as chunks:
             async for chunk in chunks:
+                text_at = time.monotonic()
                 spoken = strip_tags(split_end(self.clean(chunk))[0], keep=self.sound_tags)
                 shown = strip_tags(spoken)
                 if not shown:
                     continue
                 first = True
+                sent_at, seconds = None, 0.0
                 speech = self.models.speak(spoken, self.voice, first_in_turn=seq == 0)
                 async with aclosing(speech) as pieces:
                     async for piece in pieces:
@@ -218,9 +229,22 @@ class CallSession:
                                         text=shown if first else "", audio=wav_b64(piece))
                         if self.first_audio_at is None:
                             self.first_audio_at = time.monotonic()
+                        if sent_at is None:
+                            sent_at = time.monotonic()
+                        seconds += piece.seconds
                         self.spoken_seconds += piece.seconds
                         first = False
                         seq += 1
+                if sent_at is None:
+                    continue
+                wait = None if played_until is None else sent_at - played_until
+                start = sent_at if wait is None else max(sent_at, played_until)
+                played_until = start + seconds
+                log.info("call %s turn %s chunk: text at %s ms, first audio after %s ms, "
+                         "%.1f s of audio, %s chars, wait %s",
+                         self.id, turn_id, round((text_at - began) * 1000),
+                         round((sent_at - text_at) * 1000), seconds, len(shown),
+                         "first" if wait is None else f"{wait:+.2f} s")
 
     async def until_played(self) -> None:
         """Let the caller's last line play before the call ends."""

@@ -38,7 +38,7 @@ export function IdentityVerification() {
     if (!API_URL) return null;
     const response = await apiFetch(VERIFICATION_URL, "GET");
     if (response.status === 404) {
-      router.replace("/onboarding");
+      router.replace("/onboarding/privacy");
       return null;
     }
     if (!response.ok) {
@@ -93,7 +93,9 @@ export function IdentityVerification() {
       const body = await apiError(response);
       const code = body?.detail?.code;
       if (code === "profile_not_found") {
-        router.replace("/onboarding");
+    
+    // move to privacy instead of onboarding form
+    router.replace("/onboarding/privacy");
         return;
       }
       if (code === "already_verified" || code === "verification_in_review") {

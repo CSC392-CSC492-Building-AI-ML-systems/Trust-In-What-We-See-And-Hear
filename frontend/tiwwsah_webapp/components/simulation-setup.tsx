@@ -1,6 +1,6 @@
 "use client";
 
-// AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+// AI-assisted code (written with Codex and Claude Code), cited per the CSC398 AI policy.
 
 import { apiFetch } from "@/lib/api-fetch";
 import { formatCallDuration, useCallSession } from "@/components/call-session-provider";
@@ -91,6 +91,10 @@ type ServerMessage = {
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 const PAGE_SIZE = 100;
 const CALL_AMBIENCE_LEVEL = 0.015;
+// Least silence before a piece that starts a new chunk of the reply (a piece
+// with text). Each chunk is voiced separately and ends on a sentence, so when
+// the next chunk is ready early the sentences would otherwise run together.
+const SENTENCE_GAP_SECONDS = 0.15;
 const MINIMUM_SUMMARY_BUFFER_MS = 8_000;
 const SUMMARY_POLL_INTERVAL_MS = 1_500;
 const SUMMARY_WAIT_TIMEOUT_MS = 20_000;
@@ -350,7 +354,7 @@ function useCallConnection({
       source.start();
     }
 
-    function queueChunk(encodedAudio: string, beginsTurn: boolean): Promise<void> {
+    function queueChunk(encodedAudio: string, beginsTurn: boolean, beginsChunk: boolean): Promise<void> {
       if (!speakerRef.current || disposed) return Promise.resolve();
 
       let resolvePlayback!: () => void;
@@ -384,8 +388,10 @@ function useCallConnection({
         // chunks to arrive and decode. Without this small prebuffer, Drama's
         // first chunk can finish before its second chunk is ready.
         const earliestStart = outputContext.currentTime + (beginsTurn ? 0.18 : 0.012);
+        // A new chunk keeps a short pause after the previous one. Pieces of
+        // the same chunk (Drama's stream) stay back to back.
         const continuousStart = !beginsTurn && nextPlaybackAtRef.current > 0
-          ? nextPlaybackAtRef.current
+          ? nextPlaybackAtRef.current + (beginsChunk ? SENTENCE_GAP_SECONDS : 0)
           : earliestStart;
         const startAt = Math.max(earliestStart, continuousStart);
         const endAt = startAt + buffer.duration;
@@ -499,7 +505,7 @@ function useCallConnection({
         if (message.audio) {
           const beginsTurn = queuedTurnRef.current !== message.turn_id;
           queuedTurnRef.current = message.turn_id;
-          const chunkPlayback = queueChunk(message.audio, beginsTurn);
+          const chunkPlayback = queueChunk(message.audio, beginsTurn, Boolean(message.text));
           playbackRef.current = playbackRef.current
             .then(() => chunkPlayback)
             .catch(() => setConnectionError("A caller audio segment could not be played."));
@@ -586,6 +592,7 @@ function ActiveCallInterface({
   speakerEnabled,
   onMutedChange,
   onSpeakerChange,
+  onConnected,
   onEnded,
 }: {
   call: ActiveCall;
@@ -594,6 +601,7 @@ function ActiveCallInterface({
   speakerEnabled: boolean;
   onMutedChange: () => void;
   onSpeakerChange: () => void;
+  onConnected: () => void;
   onEnded: (reason: string) => void;
 }) {
   const { connectionState, connectionError, messages, microphoneStream, localSpeechState, hangUp } = useCallConnection({
@@ -602,6 +610,27 @@ function ActiveCallInterface({
     speakerEnabled,
     onEnded,
   });
+
+  useEffect(() => {
+    if (connectionState === "connected") onConnected();
+  }, [connectionState, onConnected]);
+
+  if (connectionState === "connecting" && !connectionError) {
+    return (
+      <section className="page active-call-page call-buffer-page" aria-live="polite" aria-busy="true">
+        <div className="call-buffer-card" role="status">
+          <div className="call-buffer-avatar">
+            <span>{call.callerInitials}</span>
+            <LoaderCircle className="spin" aria-hidden="true" />
+          </div>
+          <h1>Connecting…</h1>
+          <div className="call-buffer-progress">
+            <span /><span /><span />
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="page active-call-page">
@@ -618,7 +647,6 @@ function ActiveCallInterface({
           <time className="call-timer" aria-label={`Call duration ${formatCallDuration(elapsedSeconds)}`}>{formatCallDuration(elapsedSeconds)}</time>
 
           {connectionError && <p className="call-connection-error" role="alert">{connectionError}</p>}
-          {connectionState === "connecting" && !connectionError && <p className="call-connection-status">Preparing the caller…</p>}
           <LiveTranscript messages={messages} localSpeechState={connectionState === "connected" ? localSpeechState : "idle"} />
           <MicrophoneWaveform muted={muted} stream={microphoneStream} />
 
@@ -651,7 +679,7 @@ function ActiveCallInterface({
 
 export function SimulationSetup() {
   const router = useRouter();
-  const { activeCall, elapsedSeconds, startCall, endCall: endActiveCall } = useCallSession();
+  const { activeCall, elapsedSeconds, startCall, startCallTimer, endCall: endActiveCall } = useCallSession();
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [consents, setConsents] = useState<Consent[]>([]);
@@ -843,6 +871,7 @@ export function SimulationSetup() {
         speakerEnabled={speakerEnabled}
         onMutedChange={() => setIsMuted((current) => !current)}
         onSpeakerChange={() => setSpeakerEnabled((current) => !current)}
+        onConnected={startCallTimer}
         onEnded={finishCall}
       />
       {isGeneratingSummary && <section className="summary-generation-page">
