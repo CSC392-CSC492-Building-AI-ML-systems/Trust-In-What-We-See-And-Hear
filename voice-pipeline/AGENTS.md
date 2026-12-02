@@ -19,7 +19,9 @@ apart from the backend API because it needs a GPU.
   (`setup.sh`, `run.sh`, `voice_engine.sh`, `ming_server.py`).
 - `dev/`: development tools only, not part of the product: `pod.py` rents a
   RunPod GPU and runs the pipeline there for test calls, with a browser
-  test page. Guide: `dev/POD.md`.
+  test page. Guide: `dev/POD.md`. `hosted_demo.py` runs `npm run demo`: the
+  app in Docker with the hosted Supabase, a pod like `pod.py`'s, and a
+  tunnel between them. It uses `pod.py` and `tunnels.py` as libraries.
 - `tests/`: run without a GPU, using fake models behind the same boundaries.
 
 ## Run the tests
@@ -69,7 +71,7 @@ so it is skipped in the backend's environment. Run it where
 - Never start or leave a GPU pod running unless the person you are working
   with asks for it. It bills the team by the hour. Start, check and stop
   pods with `dev/pod.py` (see `dev/POD.md`), and run `status` first: a
-  teammate's pod may already be up.
+  teammate's pod may already be up. `npm run demo` rents a pod as well.
 
 ## How things work
 
