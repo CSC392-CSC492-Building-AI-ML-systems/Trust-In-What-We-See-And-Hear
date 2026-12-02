@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import {apiFetch} from "../../../lib/api-fetch";
 import {apiFromData} from "../../../lib/api-fromdata";
 
+// AI-assisted code (written with ChatGPT), cited per the CSC398 AI policy.
+
 type VoiceRecorderProps = {};
 
 type RecordingStatus =
@@ -34,7 +36,7 @@ async function uploadVoiceSample(audioBlob: Blob) {
 
     formData.append("owner_consent", "true");
 
-    // TODO: ONLY RETURNS A 503 ERROR
+    // TODO: DOUBLE CHECK RETURNED AUDIO
     const response = await apiFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/users/me/voice`,
         "PUT", formData);
 
@@ -58,11 +60,6 @@ async function uploadVoiceSample(audioBlob: Blob) {
     }
 
     return responseText ? JSON.parse(responseText) : null;
-    //if (!response.ok) {
-    //    throw new Error("Failed to upload audio");
-    //}
-
-    //return response.json();
 }
 
 // -------------------------------------
@@ -257,9 +254,7 @@ export default function VoiceRecorder({}: VoiceRecorderProps) {
         }
     }
 
-    // -------------------------------------
     // Stop recording
-    // -------------------------------------
 
     function stopRecording() {
         const recorder = recorderRef.current;
@@ -335,9 +330,8 @@ export default function VoiceRecorder({}: VoiceRecorderProps) {
         const minutes = Math.floor(seconds / 60);
         const remaining = seconds % 60;
 
-        return `String(minutes).padStart(2,"0"):{String(
-      remaining
-    ).padStart(2, "0")}`;
+        if (remaining < 10){ return `${minutes}:0${remaining}`; }
+        else { return `${minutes}:${remaining}`; }
     }
 
     // -------------------------------------
@@ -356,7 +350,7 @@ export default function VoiceRecorder({}: VoiceRecorderProps) {
             <div>
                 <b>Rules and Requirements:</b>
                 <ul className="voice_rules">
-                    <li>Please record your audio in a quiet environment and with a clear voice and mircophoen, as there
+                    <li>Please record your audio in a quiet environment and with a clear voice and microphone, as there
                     might be unpredictable outcomes if these steps aren't followed. </li>
                     <li>The audio must be between 10-60 seconds long, otherwise the audio will not be
                     accepted or will be cut at the 59 seconds</li>
@@ -364,11 +358,21 @@ export default function VoiceRecorder({}: VoiceRecorderProps) {
                     time frame </li>
                     <li>Redo the audio as many times as you want until you're ready to upload the audio</li>
                 </ul>
+                <b>Script:</b>
+                <p className="voice_rules">
+                As the rain tapped gently against the window, he sat there, wrapped in the warmth of an old knitted sweater.
+                He watched as each drop made its own little journey along the pane, meandering and merging, before
+                finally disappearing into the window sill.
+                </p>
             </div>
 
             {/* Timer */}
 
             <div className="mb-6 rounded-xl bg-gray-50 p-6 text-center">
+
+                <div className="text-4xl font-bold tabular-nums text-gray-900">
+                    {formatTime(duration)}
+                </div>
 
                 <p className="mt-2 text-sm text-gray-500">
                     {status === "recording" && "Recording..."}
