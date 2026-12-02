@@ -1,10 +1,14 @@
 """Hand-off point to the self-hosted voice pipeline.
 
+Before a sample is stored, VoiceChecker sends it with its enrollment script to
+the pipeline's /voice-check (voice-pipeline/BACKEND.md section 5) for a score.
+
 Its voice engines (Ming, Drama) are pretrained and clone a voice from a
 reference recording, so there is no per-user training: the pipeline reads the
 stored sample (mono WAV, already tidied by app/modules/voices/audio.py) when a
-call starts, and an accepted upload is `ready` at once. Nothing is derived
-from the sample ahead of time, so the voice-models bucket is unused for now.
+call starts, and an upload that passes the check is `ready` at once. Nothing is
+derived from the sample ahead of time, so the voice-models bucket is unused for
+now.
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
 AI-assisted changes (written with Codex), cited per the CSC398 AI policy.

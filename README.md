@@ -129,8 +129,8 @@ mock, and the mock plays a whole call over it.
 Both options also support testing voice enrollment. The mock gives recordings a canned score.
 Calls always use the default voice for mock-approved recordings. Set `MOCK_VOICE_CHECK_SCORE`
 (default `0.95`), `MOCK_VOICE_CHECK_ERROR` (default `false`) or `MOCK_VOICE_CHECK_DELAY` in seconds
-(default `1`) in the shell to test other responses.
-[Voice script check](docs/voice-script-check.md)
+(default `1`) in the shell to test other responses. See the
+[voice script check guide](docs/voice-script-check.md).
 
 The mock does not report back to the backend, so the backend never learns how the call went. Its
 copy of the call stays `queued`. The first time the call's owner reads it, or their call history,
@@ -199,4 +199,4 @@ the frontend at the new backend port. A frontend you start on its own reads the 
 - **"Docker is not running"**: start Docker Desktop, or the Docker daemon on Linux, and run the
   command again.
 
-AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex and Claude Code), cited per the CSC398 AI policy.

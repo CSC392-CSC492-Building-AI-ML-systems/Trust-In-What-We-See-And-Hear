@@ -76,9 +76,9 @@ See `.env.example` for the score, script lifetime, hourly limit and timeout sett
 
 Profiles and voice status responses ask users with old, unchecked samples to record
 again. Calls use the default voice when the sample lacks real approval, including when
-the mock approved it. Matching a fresh script helps block ordinary captured recordings.
-It provides no identity or liveness proof. Keep the DevCalls operator link and token private.
-The request format and service limits are in [the pipeline contract](../voice-pipeline/BACKEND.md#5-checking-an-enrollment-recording-post-voice-check).
+the mock approved it. What the check does and doesn't prove, and the frontend handoff, are in
+the [voice script check guide](../docs/voice-script-check.md). The request format and service
+limits are in [the pipeline contract](../voice-pipeline/BACKEND.md#5-checking-an-enrollment-recording-post-voice-check).
 
 ## Structure
 
@@ -92,5 +92,5 @@ app/integrations/   External service clients
 tests/              Automated testing with pytest
 ```
 
-AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex and Claude Code), cited per the CSC398 AI policy.
 
