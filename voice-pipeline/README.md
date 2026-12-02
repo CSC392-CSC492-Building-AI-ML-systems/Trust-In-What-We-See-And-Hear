@@ -115,6 +115,11 @@ As of 2026-11-17.
   preferred so far, for its size. Both are wired in as `TTS_ENGINE=ming` and
   `drama` (`tts/served.py`, `pod/voice_engine.sh`, `pod/ming_server.py`).
   Drama 3 needs an 80 GB card.
+- 2026-12-02: the team uses Drama, now `pod.py`'s default. On an L40S, Ming
+  took about twice as long to make each chunk as the chunk lasts, so the
+  caller paused 1 to 4 s between sentences. Drama on an A100 SXM started
+  speaking 0.8 to 1 s after the user stopped, and each later chunk was ready
+  before the previous one ended.
 - `calls.BackendCalls` has not run against the real backend yet; only
   `DevCalls` has.
 

@@ -810,8 +810,8 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     start = sub.add_parser("start", help="rent a GPU and set up the voice pipeline on it")
-    start.add_argument("--engine", choices=sorted(ENGINES), default="ming",
-                       help="voice engine (default ming; drama needs an 80 GB GPU)")
+    start.add_argument("--engine", choices=sorted(ENGINES), default="drama",
+                       help="voice engine (default drama, on an 80 GB GPU; ming and chatterbox fit 48 GB)")
     start.add_argument("--voice",
                        help="WAV recording of the voice to clone, at least 5 seconds "
                             "(needed unless --backend is given)")
