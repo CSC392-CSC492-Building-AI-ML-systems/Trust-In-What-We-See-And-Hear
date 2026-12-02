@@ -354,7 +354,7 @@ function useCallConnection({
       source.start();
     }
 
-    function queueChunk(encodedAudio: string, beginsTurn: boolean, beginsSentence: boolean): Promise<void> {
+    function queueChunk(encodedAudio: string, beginsTurn: boolean, beginsChunk: boolean): Promise<void> {
       if (!speakerRef.current || disposed) return Promise.resolve();
 
       let resolvePlayback!: () => void;
@@ -391,7 +391,7 @@ function useCallConnection({
         // A new chunk keeps a short pause after the previous one. Pieces of
         // the same chunk (Drama's stream) stay back to back.
         const continuousStart = !beginsTurn && nextPlaybackAtRef.current > 0
-          ? nextPlaybackAtRef.current + (beginsSentence ? SENTENCE_GAP_SECONDS : 0)
+          ? nextPlaybackAtRef.current + (beginsChunk ? SENTENCE_GAP_SECONDS : 0)
           : earliestStart;
         const startAt = Math.max(earliestStart, continuousStart);
         const endAt = startAt + buffer.duration;
