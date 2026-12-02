@@ -8,16 +8,13 @@ A fresh script helps block ordinary captured recordings. A match gives no proof 
 liveness, or consent. Live cloning, splicing, and trickery can still work. The check covers app
 enrollment. Keep the test operator tool (`DevCalls`) link and token private.
 
-Voices enrolled before the check need to be recorded again. Calls use the default voice until the
-owner enrolls a recording approved by the real pipeline. Old recordings stay in private Storage
-until the owner replaces or deletes them. The local mock can exercise the enrollment flow, but
-calls always use the default voice for mock-approved recordings.
+Calls use only recordings that the real pipeline approved. Anything else uses the default voice,
+including voices saved in a local database before this check existed, and recordings approved by
+the local mock (which can still exercise the whole enrollment flow).
 
-The default cutoff of `0.7` is provisional. First calibrate it on a developer's own GPU, without a
-pod, using real recordings from consenting speakers. Compare matching and mismatched recordings
-under realistic recording conditions before settling on a cutoff. In the next pod session, check
-clone quality with accepted samples, how enrollment checks affect live calls, and how long an
-upload takes end to end.
+The pass mark is `VOICE_CHECK_MIN_SCORE`, default `0.7`. In a check with one speaker, scripts read
+at a normal pace scored 1.0, rushed reading scored about 0.97, and other scripts or free talk scored
+below 0.1. If real users fail too often, change the setting; no code change is needed.
 
 ## Frontend handoff
 
@@ -96,58 +93,17 @@ Prevent double submissions and avoid immediately requesting another script on a 
 error. Invalid audio is rejected before the script is used. An interrupted upload or a save failure
 after a passing check may leave the script used.
 
-## Release and cutover on Cloud Run
+## Setting it up
 
-1. Apply `supabase/migrations/0008_voice_script_checks.sql` to the release database first. The
-   gated backend needs `voice_scripts` and the two approval columns on `voices`. The migration
-   leaves existing rows and recordings in place. Approval ties the stored object key to the
-   exact recording checked, so keep keys immutable in the private samples bucket.
-2. Deploy the real pipeline in backend mode. Set `PIPELINE_BACKEND_URL` to the backend service
-   origin reachable from the pipeline and configure `PIPELINE_BACKEND_SECRET`. The new backend
-   needs the authenticated `POST /voice-check` route as well as the call protocol. Verify the
-   pipeline serves the check at its intended HTTPS origin before configuring the backend to send
-   recordings there. Use the shared secret only with the trusted pipeline and backend.
-3. Stage the gated backend image as a new Cloud Run revision with zero service traffic. Set
-   `PIPELINE_HTTP_URL` to the verified pipeline HTTPS origin, `PIPELINE_WS_URL` to its browser
-   WSS address, `PIPELINE_BACKEND_SECRET` to the matching secret, and `VOICE_CHECK_MOCK=false`.
-   Verify the effective settings before sending audio. Test script issuance and a real enrollment
-   with a dedicated test account. Send test call creation and claim requests directly to the
-   staged revision. The pipeline still claims through the service URL, which serves the previous
-   revision at this point. Verify `voice_url` is null for an unchecked or mock-approved voice and a
-   signed link for a real-approved voice. Stage the frontend with the scripted upload flow and
-   consent wording so it can switch with the backend.
-4. Send 100% of backend service traffic to the new revision and release the matching frontend.
-   Remove tags pointing at old backend revisions, including any tags used for earlier tests.
-   A tagged URL can reach its revision with zero traffic on the service URL. Smoke test a call
-   through the service URL after the switch. Route future traffic only to revisions that enforce
-   the check, with the emergency procedure below for the old image.
-5. Once the old revision is unreachable and its in-flight claims have finished, wait out both
-   `CALL_CLAIM_VALID_SECONDS` (default 120) and `CALL_VOICE_URL_VALID_SECONDS` (default 300), using
-   the values that were in effect on that revision. Already issued tokens and signed links can
-   remain valid after the traffic switch. Let existing calls finish if they already loaded a voice
-   before declaring the cutover complete.
+Locally, `npm run dev` applies migration `0008_voice_script_checks.sql` and points the backend at the
+mock, so enrollment works without a GPU. `MOCK_VOICE_CHECK_SCORE`, `MOCK_VOICE_CHECK_ERROR` and
+`MOCK_VOICE_CHECK_DELAY` choose what the mock answers (see "Run the mock" in
+`voice-pipeline/README.md`).
 
-## Emergency rollback
-
-1. If active call results matter, let the pipeline finish those calls and report their results
-   before moving traffic. The rollback revision will reject pipeline requests.
-2. Deploy the old image as a **new** Cloud Run revision with zero service traffic. Set both
-   `PIPELINE_WS_URL` and `PIPELINE_BACKEND_SECRET` to explicit empty strings on that revision.
-   Check the revision's settings for inherited values or secret references. The empty WebSocket
-   setting blocks issuing new call tokens and the empty secret blocks claiming queued calls.
-3. If the old image accepts unchecked uploads, keep public enrollment unavailable during the
-   rollback. Before exposing the candidate, block direct voice uploads at ingress as well as in
-   the UI, including through the Cloud Run service and tag URLs. If you cannot enforce that, keep
-   serving gated code while preparing a fix.
-4. Before moving service traffic, reach the candidate via a temporary test tag and verify both
-   routes return `503` with `detail.code` equal to `calls_unavailable`. Use an authenticated
-   `POST /api/v1/calls` with a valid request for the first probe. For the second, send a valid
-   claim-shaped request to `POST /api/v1/internal/calls/{id}/claim`, including the previous
-   pipeline bearer, using test values for the call ID and token. The guard must reject the
-   request before any call or voice lookup.
-5. Once the candidate passes its checks, send service traffic only to that new rollback revision
-   and remove temporary and old tags. Keep the database migration in place so a gated revision can
-   take over again. Restore calls and enrollment together with a gated backend and compatible
-   frontend.
+With a real pipeline, give the backend the pipeline's HTTPS origin in `PIPELINE_HTTP_URL`, the
+shared `PIPELINE_BACKEND_SECRET`, and `VOICE_CHECK_MOCK=false`. When a pod is ready, `pod.py` prints the
+URL settings and says where its secret is (`voice-pipeline/dev/POD.md`). On a new database, apply the migrations before starting the
+backend: without migration 0008, script issuance and uploads fail.
 
 AI-assisted documentation (written with Codex), cited per the CSC398 AI policy.
+AI-assisted changes (written with Claude Code), cited per the CSC398 AI policy.
