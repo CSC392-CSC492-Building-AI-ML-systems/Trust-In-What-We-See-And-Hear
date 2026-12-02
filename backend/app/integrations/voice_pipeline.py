@@ -54,7 +54,7 @@ class VoiceChecker:
                     json={"script": script, "audio_wav": base64.b64encode(wav).decode("ascii")},
                 )
                 if response.status_code != 200:
-                    logger.warning("Voice check returned HTTP %s.", response.status_code)
+                    _log_refusal(response.status_code)
                     raise VoiceCheckUnavailableError
                 result = response.json(object_pairs_hook=_unique_keys)
         except (httpx.HTTPError, TimeoutError, ValueError, RecursionError) as exc:
@@ -75,6 +75,20 @@ class VoiceChecker:
             logger.warning("Voice check returned an invalid result.")
             raise VoiceCheckUnavailableError
         return float(score), model
+
+
+def _log_refusal(status_code: int) -> None:
+    # 401, 404, 413 and 422 mean this backend's request or settings do not match
+    # the pipeline's (secret, route, size or WAV format), so retrying cannot help.
+    # 408 and 429 may pass on a retry, like 5xx.
+    if 400 <= status_code < 500 and status_code not in (408, 429):
+        logger.error(
+            "Voice check refused the request with HTTP %s. Check that the backend's settings "
+            "and recordings match the pipeline (voice-pipeline/BACKEND.md section 5).",
+            status_code,
+        )
+    else:
+        logger.warning("Voice check returned HTTP %s.", status_code)
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:

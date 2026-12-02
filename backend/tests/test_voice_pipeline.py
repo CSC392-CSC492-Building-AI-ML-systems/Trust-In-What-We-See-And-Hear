@@ -161,6 +161,37 @@ def test_checker_response_recursion_error_is_unavailable():
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(
+    ("status_code", "level"),
+    [
+        (401, "ERROR"),
+        (404, "ERROR"),
+        (413, "ERROR"),
+        (422, "ERROR"),
+        (408, "WARNING"),
+        (429, "WARNING"),
+        (500, "WARNING"),
+        (503, "WARNING"),
+    ],
+)
+def test_checker_logs_refused_requests_as_errors(caplog, status_code, level):
+    """A refusal that retrying cannot fix is an error; a passing one is a warning."""
+
+    async def run():
+        transport = httpx.MockTransport(lambda request: httpx.Response(status_code))
+        async with httpx.AsyncClient(transport=transport) as client:
+            checker = VoiceChecker(client, "https://pipeline.example", "secret", False, 1)
+            with pytest.raises(VoiceCheckUnavailableError):
+                await checker.check("Read this script aloud.", b"wav")
+
+    with caplog.at_level("WARNING", logger="app.integrations.voice_pipeline"):
+        asyncio.run(run())
+    [record] = [r for r in caplog.records if r.name == "app.integrations.voice_pipeline"]
+    assert record.levelname == level
+    assert str(status_code) in record.getMessage()
+    assert "Read this script aloud." not in record.getMessage()
+
+
 @pytest.mark.parametrize(("mock", "model"), [(False, REAL_MODEL), (True, "mock")])
 def test_checker_sends_the_wav_and_limits_the_bearer_to_real_mode(mock, model):
     def reply(request):

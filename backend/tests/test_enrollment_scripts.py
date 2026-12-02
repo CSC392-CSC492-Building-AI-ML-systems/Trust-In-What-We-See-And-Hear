@@ -1,6 +1,12 @@
 """Compare backend scripts with the real pipeline's script scorer.
 
+The scorer is imported from voice-pipeline/ so these limits are checked
+against the exact scoring the pipeline uses; it needs only FastAPI. Where
+backend/ is on its own (as in the API image), these tests are skipped instead
+of stopping the whole suite.
+
 AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+AI-assisted changes (written with Claude Code), cited per the CSC398 AI policy.
 """
 
 import re
@@ -12,11 +18,12 @@ from random import Random
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "backend"))
-sys.path.insert(0, str(ROOT / "voice-pipeline"))
+from app.modules.voices.scripts import FRAMES, POOLS, SLOT, generate_script
 
-from app.modules.voices.scripts import FRAMES, POOLS, SLOT, generate_script  # noqa: E402
+PIPELINE_DIR = Path(__file__).resolve().parents[2] / "voice-pipeline"
+if not PIPELINE_DIR.is_dir():
+    pytest.skip("needs voice-pipeline/ next to backend/", allow_module_level=True)
+sys.path.insert(0, str(PIPELINE_DIR))
 from pipeline.voice_check import score, words  # noqa: E402
 
 PAIR_SEED = 20261201
