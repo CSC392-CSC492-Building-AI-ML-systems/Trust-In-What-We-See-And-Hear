@@ -58,22 +58,17 @@ export function loadRootEnv() {
 }
 
 /**
- * The options `npm run setup|dev|docker -- ...` accept. --no-demo-data skips loading
+ * The options `npm run setup|dev|docker -- ...` accept. Only --no-demo-data, which skips loading
  * supabase/local-dev-data.sql (data loaded earlier stays until `supabase db reset`).
  */
-export function parseOptions({ pipeline = false, hosted = false } = {}) {
-  const args = process.argv.slice(2);
-  if (hosted && args.includes("--hosted")) {
-    if (args.includes("--no-demo-data")) fail("--hosted cannot be combined with --no-demo-data.");
-    return { hosted: true, hostedArgs: args.filter((arg) => arg !== "--hosted") };
-  }
+export function parseOptions({ pipeline = false } = {}) {
   const options = { "no-demo-data": { type: "boolean" } };
   if (pipeline) options.pipeline = { type: "boolean" };
   try {
     const { values } = parseArgs({ options });
     return { demoData: !values["no-demo-data"], pipeline: Boolean(values.pipeline) };
   } catch (error) {
-    const names = [...Object.keys(options), ...(hosted ? ["hosted"] : [])].map((name) => `--${name}`);
+    const names = Object.keys(options).map((name) => `--${name}`);
     const list = names.length === 1 ? `The only option is ${names[0]}` : `The options are ${names.join(" and ")}`;
     fail(`${error.message}\n${list}, e.g. \`npm run dev -- --no-demo-data\`.`);
   }
@@ -157,6 +152,22 @@ export async function checkPortsFree(ports, extraHint = "") {
           "`docker compose down`." + (extraHint ? ` ${extraHint}` : ""),
       );
     }
+  }
+}
+
+const MIN_COMPOSE = [2, 25];
+
+/** Fail unless Docker Compose is new enough for the Compose files (`!reset`, `!override`, watch). */
+export function checkCompose() {
+  const required = `Docker Compose ${MIN_COMPOSE.join(".")} or newer is required`;
+  const version = run("docker", ["compose", "version", "--short"], {
+    capture: true,
+    allowFailure: true,
+  });
+  if (version === null) fail(`${required}.`);
+  const [major, minor] = version.trim().replace(/^v/, "").split(".").map(Number);
+  if (major < MIN_COMPOSE[0] || (major === MIN_COMPOSE[0] && minor < MIN_COMPOSE[1])) {
+    fail(`${required} (found ${version.trim()}).`);
   }
 }
 

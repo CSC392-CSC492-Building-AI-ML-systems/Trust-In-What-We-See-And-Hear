@@ -1,4 +1,4 @@
-# Override for `npm run docker -- --hosted`.
+# Override for `npm run demo`.
 # AI-assisted code (written with Codex), cited per the CSC398 AI policy.
 
 name: tiwwsah-hosted
