@@ -4,7 +4,7 @@
 // process.execPath, because Windows cannot spawn npm.cmd/npx.cmd directly, and a shell would make
 // quoting depend on the OS. Paths with spaces are passed as `cwd`, never interpolated.
 //
-// AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+// AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI policy.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -58,17 +58,22 @@ export function loadRootEnv() {
 }
 
 /**
- * The options `npm run setup|dev|docker -- ...` accept. Only --no-demo-data, which skips loading
+ * The options `npm run setup|dev|docker -- ...` accept. --no-demo-data skips loading
  * supabase/local-dev-data.sql (data loaded earlier stays until `supabase db reset`).
  */
-export function parseOptions({ pipeline = false } = {}) {
+export function parseOptions({ pipeline = false, hosted = false } = {}) {
+  const args = process.argv.slice(2);
+  if (hosted && args.includes("--hosted")) {
+    if (args.includes("--no-demo-data")) fail("--hosted cannot be combined with --no-demo-data.");
+    return { hosted: true, hostedArgs: args.filter((arg) => arg !== "--hosted") };
+  }
   const options = { "no-demo-data": { type: "boolean" } };
   if (pipeline) options.pipeline = { type: "boolean" };
   try {
     const { values } = parseArgs({ options });
     return { demoData: !values["no-demo-data"], pipeline: Boolean(values.pipeline) };
   } catch (error) {
-    const names = Object.keys(options).map((name) => `--${name}`);
+    const names = [...Object.keys(options), ...(hosted ? ["hosted"] : [])].map((name) => `--${name}`);
     const list = names.length === 1 ? `The only option is ${names[0]}` : `The options are ${names.join(" and ")}`;
     fail(`${error.message}\n${list}, e.g. \`npm run dev -- --no-demo-data\`.`);
   }
@@ -113,7 +118,7 @@ export function run(command, args, { cwd = ROOT, env, capture = false, allowFail
  * Fail with a clear message if one of `ports` (name -> port) is taken, rather than leaving a server
  * to die with an OS error such as WinError 10013 while the others run on.
  */
-export async function checkPortsFree(ports) {
+export async function checkPortsFree(ports, extraHint = "") {
   const entries = Object.entries(ports);
   for (const [i, [name, value]] of entries.entries()) {
     const other = entries.slice(i + 1).find(([, v]) => Number(v) === Number(value));
@@ -149,7 +154,7 @@ export async function checkPortsFree(ports) {
           : `Stop whatever is using it, or set ${name} in a root .env (see .env.example).`;
       fail(
         `Port ${value} is in use or reserved. ${fix} If it is \`npm run docker\`'s containers, run ` +
-          "`docker compose down`.",
+          "`docker compose down`." + (extraHint ? ` ${extraHint}` : ""),
       );
     }
   }

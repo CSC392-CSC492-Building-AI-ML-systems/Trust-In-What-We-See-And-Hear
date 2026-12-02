@@ -62,6 +62,10 @@ page, or else the `--voice` file of whoever started the pod.
 
 ## With the backend
 
+For the team's hosted Supabase project, [the hosted demo command](../../README.md#demo-with-the-hosted-supabase-and-the-real-pipeline)
+sets up Docker, the backend tunnel and the pod together. Plain `npm run docker`
+uses the mock pipeline.
+
 `start --backend` runs the pod the way the app will use it. A call goes:
 
 1. The app calls `POST /api/v1/calls`. The backend checks the consent and
@@ -85,8 +89,7 @@ One goes to the backend. The other serves only the signed voice links from
 the local Supabase, not the rest of its API.
 
 1. Start the local stack with `npm run dev` at the repository root (see the
-   root README). It uses the mock pipeline until step 4. `npm run docker`
-   doesn't work here: it always uses the mock.
+   root README). It uses the mock pipeline until step 4.
 2. In a second window, leave this running:
    `python3 voice-pipeline/dev/tunnels.py`
    With the hosted Supabase, add `--no-supabase`.
@@ -146,5 +149,5 @@ The messages are in `../PROTOCOL.md`.
 Coding agents: only start or stop pods when the person asks, since each
 start costs money.
 
-AI-assisted documentation (written with Claude Code), cited per the CSC398
+AI-assisted documentation (written with Claude Code and Codex), cited per the CSC398
 AI policy.

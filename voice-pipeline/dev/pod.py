@@ -23,7 +23,7 @@ makes for itself; that way the team's RunPod key can be a restricted one.
 access to the account.) Everything it keeps is in a folder it makes in your
 home folder (.tiwwsah).
 
-AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI policy.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ SSH_KEY = STATE / "pod-ssh-key"  # made by this script; its public half goes to 
 BACKEND_SECRET_FILE = STATE / "pipeline-backend-secret.txt"
 LOG_START = "---session-log---"  # separates the stage from the log in follow()
 LOG_MARK = "[voice-pipeline] "  # session.sh's lines in the pod's container log
-POD_NAME = "voice-pipeline-test"  # every pod this script makes has this name
+POD_NAME = "voice-pipeline-test"  # prefix shared by the team's pods
 IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
 MIN_CUDA = "12.8"  # the image needs a host with CUDA 12.8 or newer
 UPLOAD = ["voice-pipeline", "backend/app"]  # the pipeline reads backend/app's call context rules
@@ -79,8 +79,15 @@ class PodError(Exception):
     """Something went wrong that the user should read about; no traceback."""
 
 
+class RunPodKeyError(PodError):
+    """RunPod rejected the API key with HTTP 401."""
+
+
 def say(text: str = "") -> None:
-    print(text, flush=True)
+    try:
+        print(text, flush=True)
+    except OSError:
+        pass  # A closed terminal must not interrupt cleanup.
 
 
 def ask_yes(question: str, default: bool = False) -> bool:
@@ -99,8 +106,11 @@ class RunPod:
         self.key = key
 
     def call(self, method: str, path: str, body: dict | None = None,
-             timeout: float = 60) -> tuple[int, object]:
-        """One API request. Returns (status, parsed body). Retries on rate limits."""
+             timeout: float = 60, *, retry: bool = True) -> tuple[int, object]:
+        """One API request. Returns (status, parsed body).
+
+        Retries on rate limits. With retry=False, never resends the request.
+        """
         data = json.dumps(body).encode() if body is not None else None
         for attempt in range(6):
             request = urllib.request.Request(API + path, data=data, method=method, headers={
@@ -119,13 +129,13 @@ class RunPod:
                     parsed = json.loads(raw) if raw else None
                 except ValueError:
                     parsed = {"detail": raw.decode(errors="replace")[:300]}
-                if e.code == 429 and attempt < 5:
+                if retry and e.code == 429 and attempt < 5:
                     time.sleep(float(e.headers.get("Retry-After") or 5))
                     continue
                 if e.code == 401:
-                    raise PodError("RunPod refused the API key (401). Run this again with --new-key "
-                                   "before the command (pod.py --new-key start) and paste a key made "
-                                   "in the team account.")
+                    raise RunPodKeyError("RunPod refused the API key (401). Run this again with --new-key "
+                                         "before the command (pod.py --new-key start) and paste a key made "
+                                         "in the team account.")
                 return e.code, parsed
             except urllib.error.URLError as e:
                 if "CERTIFICATE_VERIFY_FAILED" in str(e.reason):
@@ -133,7 +143,7 @@ class RunPod:
                         "Python could not check RunPod's HTTPS certificate. On a Mac with Python "
                         "from python.org, run 'Install Certificates.command' in the Python folder "
                         "under Applications, then try again.")
-                if attempt < 2:
+                if retry and attempt < 2:
                     time.sleep(3)
                     continue
                 raise PodError(f"Could not reach RunPod ({e.reason}). Check your internet connection.")
@@ -398,7 +408,7 @@ def upload(remote: Remote, data: bytes, target: str) -> None:
 
 
 def create_pod(api: RunPod, args: argparse.Namespace, calls_env: dict,
-               public_key: str) -> tuple[dict, dict]:
+               public_key: str, *, name: str | None = None, request=None) -> tuple[dict, dict]:
     need_gb, disk = ENGINES[args.engine]
     options = candidates(api, need_gb, args.max_price, args.community)
     if args.gpu:
@@ -424,6 +434,8 @@ def create_pod(api: RunPod, args: argparse.Namespace, calls_env: dict,
     if not args.yes and not ask_yes("Start a pod?"):
         raise PodError("Nothing was started.")
 
+    name = name or pod_name()
+    request = request or (lambda body: api.call("POST", "/pods", body))
     env = {**calls_env, "TTS_ENGINE": args.engine, "IDLE_MINUTES": str(args.idle_minutes)}
     shared = env
     for gpu in options:
@@ -434,13 +446,13 @@ def create_pod(api: RunPod, args: argparse.Namespace, calls_env: dict,
             env["LLM_MODEL"] = args.llm
         # else setup.sh picks a model that runs on that card
         env["VLLM_UTIL"] = f"{min(0.85, LLM_GB / gpu['memory']):.2f}"
-        body = {"name": pod_name(), "image": IMAGE,
+        body = {"name": name, "image": IMAGE,
                 "gpu": {"id": gpu["id"], "count": 1, "minCudaVersion": MIN_CUDA},
                 "cloud": gpu["cloud"], "disk": disk, "ports": ["8001/http", "22/tcp"],
                 # The image puts PUBLIC_KEY in the pod's authorized_keys at boot.
                 "env": {**env, "PUBLIC_KEY": public_key}}
         say(f"Asking for a {gpu['name']} ({gpu['cloud'].lower()} cloud)...")
-        status, parsed = api.call("POST", "/pods", body)
+        status, parsed = request(body)
         if status in (200, 201, 202) and isinstance(parsed, dict) and parsed.get("id"):
             say(f"Got one. Pod ID: {parsed['id']}")
             return parsed, env
@@ -497,12 +509,13 @@ def launch_command(env: dict) -> str:
             "> /root/session.log 2>&1 < /dev/null & echo started")
 
 
-def follow(remote: Remote) -> str:
+def follow(remote: Remote, *, pause=time.sleep) -> str:
     """Print the pod's progress until it is ready or failed. Returns the stage."""
     shown = 0
     misses = 0
     began = quiet_since = time.time()
     while True:
+        pause(0)
         try:
             out = remote.run(f"cat /root/stage 2>/dev/null; echo; echo {LOG_START}; "
                              "cat /root/session.log 2>/dev/null", timeout=60)
@@ -511,7 +524,7 @@ def follow(remote: Remote) -> str:
             misses += 1  # a slow answer now and then is fine
             if misses >= 5:
                 raise PodError("lost contact with the pod over SSH") from None
-            time.sleep(10)
+            pause(10)
             continue
         stage, _, log = out.partition(f"\n{LOG_START}\n")
         lines = log.splitlines()
@@ -527,7 +540,7 @@ def follow(remote: Remote) -> str:
         if time.time() - quiet_since > 90:
             say("  (still working; nothing new to report yet)")
             quiet_since = time.time()
-        time.sleep(10)
+        pause(10)
 
 
 def pod_name() -> str:
@@ -544,9 +557,13 @@ def call_link(pod_id: str, token: str) -> str:
     return f"https://{pod_id}-8001.proxy.runpod.net/?token={token}"
 
 
+def proxy_ws_url(pod_id: str) -> str:
+    return f"wss://{pod_id}-8001.proxy.runpod.net"
+
+
 def backend_settings(pod_id: str) -> list[str]:
     """What the backend needs to send its calls to this pod."""
-    return [f"PIPELINE_WS_URL=wss://{pod_id}-8001.proxy.runpod.net",
+    return [f"PIPELINE_WS_URL={proxy_ws_url(pod_id)}",
             f"PIPELINE_BACKEND_SECRET=<{secret_source()}>"]
 
 
@@ -610,6 +627,22 @@ def check_backend(url: str) -> None:
                        "address?")
 
 
+def prepare_pod(api: RunPod, pod_id: str, key: Path, voice: Path | None = None) -> tuple[dict, Remote]:
+    """Boot the pod and upload the files needed by the pipeline."""
+    say("Waiting for the pod to boot. This usually takes 1 to 3 minutes.")
+    running = wait_running(api, pod_id)
+    say("Connecting to the pod over SSH...")
+    remote = connect(api, pod_id, key)
+    say("Uploading the code...")
+    remote.run("mkdir -p /root/app")
+    upload(remote, make_archive(), "/root/app.tar.gz")
+    remote.run("tar -xzf /root/app.tar.gz -C /root/app && rm /root/app.tar.gz")
+    if voice is not None:
+        say(f"Uploading the voice recording {voice.name}...")
+        upload(remote, voice.read_bytes(), "/root/voice.wav")
+    return running, remote
+
+
 def cmd_start(api: RunPod, args: argparse.Namespace) -> None:
     backend = check_backend_url(args.backend) if args.backend else None
     if backend is None and not args.voice:
@@ -657,17 +690,7 @@ def cmd_start(api: RunPod, args: argparse.Namespace) -> None:
                 terminate(api, pod_id)
                 show_pod(api, first)
                 return
-        say("Waiting for the pod to boot. This usually takes 1 to 3 minutes.")
-        pod = wait_running(api, pod_id)
-        say("Connecting to the pod over SSH...")
-        remote = connect(api, pod_id, key)
-        say("Uploading the code...")
-        remote.run("mkdir -p /root/app")
-        upload(remote, make_archive(), "/root/app.tar.gz")
-        remote.run("tar -xzf /root/app.tar.gz -C /root/app && rm /root/app.tar.gz")
-        if voice is not None:
-            say(f"Uploading the voice recording {voice.name}...")
-            upload(remote, voice.read_bytes(), "/root/voice.wav")
+        pod, remote = prepare_pod(api, pod_id, key, voice)
         say("Starting the setup on the pod. It takes 5 to 25 minutes, depending on the machine;")
         say("progress is shown below. You can close this window at any time: the setup")
         say("carries on, and `status` shows where it is.")
@@ -773,7 +796,7 @@ def cmd_logs(api: RunPod, args: argparse.Namespace) -> None:
             say(line)
 
 
-def terminate(api: RunPod, pod_id: str) -> None:
+def terminate(api: RunPod, pod_id: str) -> bool:
     status, parsed = api.call("DELETE", f"/pods/{pod_id}")
     if status >= 300 and status != 404:
         raise PodError(f"RunPod could not terminate pod {pod_id} (HTTP {status}): {detail(parsed)}. "
@@ -782,9 +805,10 @@ def terminate(api: RunPod, pod_id: str) -> None:
         pod = api.pod(pod_id)
         if pod is None or pod.get("status") == "TERMINATED":
             say(f"Pod {pod_id} is terminated. It no longer bills.")
-            return
+            return True
         time.sleep(5)
     say(f"Pod {pod_id} still shows as {pod.get('status')}. Check https://www.console.runpod.io/pods")
+    return False
 
 
 def cmd_stop(api: RunPod, args: argparse.Namespace) -> None:
@@ -802,6 +826,26 @@ def cmd_stop(api: RunPod, args: argparse.Namespace) -> None:
 
 # ---------------------------------------------------------------- main
 
+def add_rental_options(parser: argparse.ArgumentParser, *, call_sources: bool = False) -> None:
+    parser.add_argument("--engine", choices=sorted(ENGINES), default="ming",
+                        help="voice engine (default ming; drama needs an 80 GB GPU)")
+    if call_sources:
+        parser.add_argument("--voice",
+                            help="WAV recording of the voice to clone, at least 5 seconds "
+                                 "(needed unless --backend is given)")
+        parser.add_argument("--backend", metavar="URL",
+                            help="take calls from the backend at this public https address instead of "
+                                 "from the test page; each call uses the persona's voice from it")
+    parser.add_argument("--llm", help=f"LLM to serve (default {LLM_FOR_CARD})")
+    parser.add_argument("--max-price", type=float, default=2.5,
+                        help="highest price per hour to accept, in USD (default 2.50)")
+    parser.add_argument("--gpu", help="only rent this GPU type, e.g. L40S (default: the cheapest that fits)")
+    parser.add_argument("--community", action="store_true",
+                        help="also try RunPod's community cloud (cheaper, less reliable)")
+    parser.add_argument("--idle-minutes", type=int, default=30,
+                        help="terminate the pod after this long without a call (default 30, 0 = never)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Start, check and stop the team's GPU pod for the voice pipeline. "
@@ -810,22 +854,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     start = sub.add_parser("start", help="rent a GPU and set up the voice pipeline on it")
-    start.add_argument("--engine", choices=sorted(ENGINES), default="ming",
-                       help="voice engine (default ming; drama needs an 80 GB GPU)")
-    start.add_argument("--voice",
-                       help="WAV recording of the voice to clone, at least 5 seconds "
-                            "(needed unless --backend is given)")
-    start.add_argument("--backend", metavar="URL",
-                       help="take calls from the backend at this public https address instead of "
-                            "from the test page; each call uses the persona's voice from it")
-    start.add_argument("--llm", help=f"LLM to serve (default {LLM_FOR_CARD})")
-    start.add_argument("--max-price", type=float, default=2.5,
-                       help="highest price per hour to accept, in USD (default 2.50)")
-    start.add_argument("--gpu", help="only rent this GPU type, e.g. L40S (default: the cheapest that fits)")
-    start.add_argument("--community", action="store_true",
-                       help="also try RunPod's community cloud (cheaper, less reliable)")
-    start.add_argument("--idle-minutes", type=int, default=30,
-                       help="terminate the pod after this long without a call (default 30, 0 = never)")
+    add_rental_options(start, call_sources=True)
     start.add_argument("--another", action="store_true", help="start even if a pod is already running")
     start.add_argument("--yes", action="store_true", help="do not ask before starting or stopping")
 

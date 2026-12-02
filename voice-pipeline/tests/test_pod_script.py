@@ -1,6 +1,6 @@
 """dev/pod.py against a fake RunPod API and a fake SSH connection.
 
-AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI policy.
 """
 
 import hashlib
@@ -8,8 +8,10 @@ import importlib.util
 import io
 import os
 import subprocess
+import sys
 import tarfile
 import time
+import urllib.error
 from argparse import Namespace
 from pathlib import Path
 
@@ -83,6 +85,25 @@ def start_args(**kw):
     return Namespace(**{**base, **kw})
 
 
+@pytest.mark.parametrize("options, expected", [
+    ([], dict(engine="ming", llm=None, max_price=2.5, gpu=None, community=False, idle_minutes=30)),
+    (["--engine", "drama", "--llm", "example/model", "--max-price", "1", "--gpu", "H100",
+      "--community", "--idle-minutes", "60"],
+     dict(engine="drama", llm="example/model", max_price=1.0, gpu="H100",
+          community=True, idle_minutes=60)),
+])
+def test_start_parses_rental_options_and_defaults(monkeypatch, options, expected):
+    parsed = []
+    monkeypatch.setattr(sys, "argv", ["pod.py", "start", *options])
+    monkeypatch.setattr(pod, "load_key", lambda _: "dummy-key")
+    monkeypatch.setattr(pod, "cmd_start", lambda api, args: parsed.append(args))
+
+    pod.main()
+
+    args, = parsed
+    assert {name: getattr(args, name) for name in expected} == expected
+
+
 def test_gpus_that_fit_are_ranked_in_stock_first_then_by_price():
     found = pod.candidates(FakeAPI(), 48, 2.5, community=False)
     assert [g["id"] for g in found] == [
@@ -113,6 +134,19 @@ def test_create_gives_up_with_advice_when_everything_is_taken():
     api = FakeAPI(refuse={g["id"] for g in CATALOG})
     with pytest.raises(pod.PodError, match="Every GPU that fits is taken"):
         pod.create_pod(api, start_args(), DEV, "key")
+
+
+def test_rental_with_retries_disabled_does_not_resend_a_lost_request(monkeypatch):
+    requests = []
+
+    def lose_reply(request, timeout):
+        requests.append(request.get_method())
+        raise urllib.error.URLError("connection lost")
+
+    monkeypatch.setattr(pod.urllib.request, "urlopen", lose_reply)
+    with pytest.raises(pod.PodError, match="Could not reach RunPod"):
+        pod.RunPod("dummy-key").call("POST", "/pods", {}, retry=False)
+    assert requests == ["POST"]
 
 
 def test_drama_asks_for_an_80_gb_card_and_more_disk():

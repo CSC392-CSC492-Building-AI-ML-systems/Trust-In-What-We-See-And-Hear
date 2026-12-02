@@ -1,0 +1,27 @@
+# Override for `npm run docker -- --hosted`.
+# AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+
+name: tiwwsah-hosted
+
+services:
+  frontend:
+    environment:
+      NEXT_PUBLIC_SUPABASE_URL: ${SUPABASE_URL:?Set SUPABASE_URL in .env.hosted}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:?Set SUPABASE_PUBLISHABLE_KEY in .env.hosted}
+
+  backend:
+    env_file: .env.hosted
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL:?Set SUPABASE_URL in .env.hosted}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:?Set SUPABASE_PUBLISHABLE_KEY in .env.hosted}
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:?Set SUPABASE_SECRET_KEY in .env.hosted}
+      PIPELINE_WS_URL: ${PIPELINE_WS_URL:-}
+      PIPELINE_BACKEND_SECRET: ${PIPELINE_BACKEND_SECRET:-}
+      PIPELINE_SUPABASE_URL: ""
+    networks: !reset []
+
+  pipeline:
+    profiles: [mock]
+
+networks:
+  supabase: !reset null

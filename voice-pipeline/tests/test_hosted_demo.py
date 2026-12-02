@@ -1,0 +1,322 @@
+"""Hosted demo lifecycle tests with no network or rented GPU.
+
+AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+"""
+
+import errno
+import importlib
+import signal
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+BACKEND = "https://backend.example.test"
+SETTINGS = """# Dummy hosted settings
+SUPABASE_URL = 'https://supabase.example.test' # comment
+
+SUPABASE_PUBLISHABLE_KEY="dummy-public"
+SUPABASE_SECRET_KEY=dummy-private # comment
+"""
+
+
+@pytest.fixture
+def hosted(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "dev"))
+    return importlib.import_module("hosted_demo")
+
+
+@pytest.mark.parametrize("url", ["http://localhost:8000", "http://127.9.0.1",
+                                 "http://[::1]", "not-a-url"])
+def test_env_requires_a_hosted_url(hosted, tmp_path, capsys, url):
+    file = tmp_path / ".env.hosted"
+    file.write_text(SETTINGS.replace("https://supabase.example.test", url))
+    with pytest.raises(hosted.pod.PodError, match="must be a hosted Supabase") as error:
+        hosted.validate_env(file)
+    assert url not in str(error.value)
+    assert capsys.readouterr().out == ""
+
+
+def test_env_requires_the_file_and_all_three_values(hosted, tmp_path):
+    file = tmp_path / ".env.hosted"
+    with pytest.raises(hosted.pod.PodError, match="Create a root .env.hosted"):
+        hosted.validate_env(file)
+    file.write_text(SETTINGS.replace("dummy-private", '""'))
+    with pytest.raises(hosted.pod.PodError, match="SUPABASE_SECRET_KEY"):
+        hosted.validate_env(file)
+    file.write_text(SETTINGS.replace("dummy-private", "'dummy-private"))
+    with pytest.raises(hosted.pod.PodError, match="Close the quoted value for SUPABASE_SECRET_KEY"):
+        hosted.validate_env(file)
+    file.write_text(SETTINGS)
+    hosted.validate_env(file)
+
+
+@pytest.fixture
+def session(hosted, tmp_path, monkeypatch):
+    events = []
+    (tmp_path / ".env.hosted").write_text(SETTINGS)
+    key = tmp_path / "key"
+    key.with_suffix(".pub").write_text("ssh-ed25519 AAAA test")
+    monkeypatch.setenv("BACKEND_PORT", "8002")
+    monkeypatch.setenv("SUPABASE_URL", "https://wrong.example.test")
+    monkeypatch.setenv("RUNPOD_API_KEY", "dummy-runpod-key")
+    monkeypatch.setattr(hosted.shutil, "which", lambda _: "cloudflared")
+    monkeypatch.setattr(hosted.pod, "load_key", lambda _: "dummy-key")
+    monkeypatch.setattr(hosted.pod, "ssh_key", lambda: key)
+    monkeypatch.setattr(hosted.pod, "candidates", lambda *_: [
+        dict(id="gpu-1", name="A40", memory=48, price=0.61, cloud="SECURE", stock="LOW"),
+    ])
+    monkeypatch.setattr(hosted.pod, "ask_yes", lambda question: events.append(question) or True)
+    monkeypatch.setattr(hosted.pod, "earlier_pod", lambda *_: None)
+
+    class FakeAPI:
+        pods = []
+        deleted = False
+
+        def our_pods(self):
+            events.append("list pods")
+            return self.pods
+
+        def call(self, method, path, body=None, **kwargs):
+            if (method, path) == ("POST", "/pods"):
+                assert kwargs == {"retry": False}
+                events.append("rent")
+                self.body = body
+                return 201, {"id": "rented"}
+            assert (method, path) == ("DELETE", "/pods/rented")
+            events.append("terminate")
+            self.deleted = True
+            return 204, None
+
+        def pod(self, pod_id):
+            assert self.deleted and pod_id == "rented"
+            return None
+
+    class FakeTunnel:
+        process = None
+        alive = True
+
+        def __init__(self, name, port):
+            assert (name, port) == ("backend", 8002)
+
+        def start(self, executable, *, defer_interrupts, **_):
+            assert executable == "cloudflared"
+            events.append("open tunnel")
+            self.process = self
+            return BACKEND
+
+        def poll(self):
+            return None if self.alive else 1
+
+        def stop(self):
+            if self.process is not None:
+                events.append("close tunnel")
+
+    class FakeRemote:
+        def run(self, command, timeout=120):
+            if command.startswith("cat /root/stage"):
+                events.append("follow")
+                return f"ready\n{hosted.pod.LOG_START}\n"
+            assert command.startswith("cd /root/app")
+            assert f"IDLE_MINUTES={demo.rental_args.idle_minutes}" in command
+            events.append("launch")
+
+    api = FakeAPI()
+    remote = FakeRemote()
+    monkeypatch.setattr(hosted.pod, "RunPod", lambda _: api)
+    monkeypatch.setattr(hosted.pod, "prepare_pod", lambda *_: ({"id": "rented"}, remote))
+    monkeypatch.setattr(hosted.tunnels, "Tunnel", FakeTunnel)
+    monkeypatch.setattr(hosted.tunnels, "answers", lambda url: 200 if url == f"{BACKEND}/health" else 404)
+
+    class FakeCompose:
+        def __init__(self, command, cwd, env, **_):
+            assert command[:len(hosted.COMPOSE)] == hosted.COMPOSE
+            assert cwd == tmp_path
+            assert env["BACKEND_PORT"] == "8002"
+            assert not set((*hosted.HOSTED_KEYS, "RUNPOD_API_KEY")) & env.keys()
+            self.args = tuple(command[len(hosted.COMPOSE):])
+            events.append(self.args)
+            if self.args[0] == "up":
+                ready_url = "wss://rented-8001.proxy.runpod.net"
+                assert env["PIPELINE_WS_URL"] == ("" if "--build" in self.args else ready_url)
+                assert env["PIPELINE_BACKEND_SECRET"] == demo.secret
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(hosted, "subprocess", SimpleNamespace(
+        Popen=FakeCompose, CREATE_NEW_PROCESS_GROUP=1, SubprocessError=RuntimeError))
+    demo = hosted.Demo(tmp_path, hosted.parse_args([]))
+    return SimpleNamespace(demo=demo, api=api, remote=remote, events=events, compose=FakeCompose)
+
+
+@pytest.mark.parametrize("status", ["RUNNING", "EXITED"])
+def test_refuses_to_touch_existing_team_pod(hosted, session, capsys, status):
+    session.api.pods = [{"id": "teammate", "status": status}]
+    assert session.demo.run() == 1
+    assert session.events == ["list pods"]
+    assert f"Run {hosted.POD_CMD} stop when the team is done" in capsys.readouterr().out
+
+
+def test_runs_and_cleans_up_the_recorded_pod(session, capsys):
+    assert session.demo.run() == 0
+    body = session.api.body
+    assert body["name"] == session.demo.name
+    assert body["name"].startswith("voice-pipeline-test-")
+    assert body["env"]["PIPELINE_BACKEND_URL"] == BACKEND
+    assert body["env"]["PIPELINE_BACKEND_SECRET"] == session.demo.secret
+    assert body["env"]["IDLE_MINUTES"] == "30"
+    assert session.events == [
+        "list pods", ("up", "-d", "--build", "--force-recreate", "frontend", "backend"),
+        "open tunnel", "Start a pod?", "rent", "launch", "follow",
+        ("up", "-d", "--no-deps", "backend"), ("up", "--watch", "frontend", "backend"),
+        "terminate", "close tunnel", ("stop", "frontend", "backend"),
+    ]
+    output = capsys.readouterr().out
+    assert "Demo ready at http://localhost:3000" in output
+    assert session.demo.secret not in output
+    assert output.splitlines()[-1] == "Hosted demo cleanup finished."
+
+
+def test_passes_parsed_rental_options_to_create_pod(hosted, session, monkeypatch):
+    session.demo.rental_args = hosted.parse_args([
+        "--max-price", "1", "--gpu", "A40", "--community", "--engine", "chatterbox",
+        "--llm", "example/model", "--idle-minutes", "60",
+    ])
+    create_pod = hosted.pod.create_pod
+
+    def check_options(api, args, *rest, **kwargs):
+        assert vars(args) == dict(max_price=1.0, gpu="A40", community=True, engine="chatterbox",
+                                  llm="example/model", idle_minutes=60, yes=False)
+        return create_pod(api, args, *rest, **kwargs)
+
+    monkeypatch.setattr(hosted.pod, "create_pod", check_options)
+    assert session.demo.run() == 0
+    assert "Start a pod?" in session.events
+    assert session.api.body["env"]["IDLE_MINUTES"] == "60"
+
+
+@pytest.mark.parametrize("terminal_gone", [False, True])
+def test_recovers_the_pod_by_name_if_the_reply_is_lost(session, hosted, monkeypatch, terminal_gone):
+    teammate = {"id": "teammate", "name": "voice-pipeline-test-sam", "status": "RUNNING"}
+    own = {"id": "rented", "name": session.demo.name, "status": "STARTING"}
+    listings = iter([[], [teammate], [teammate, own]])
+    monkeypatch.setattr(session.api, "our_pods", lambda: next(listings))
+    call = session.api.call
+
+    def print_to_closed_terminal(*args, **kwargs):
+        raise OSError(errno.EIO, "terminal closed")
+
+    def lose_reply(method, *args, **kwargs):
+        if method == "POST":
+            if terminal_gone:
+                monkeypatch.setattr(hosted.pod, "print", print_to_closed_terminal, raising=False)
+            raise hosted.pod.PodError("Lost the connection.")
+        return call(method, *args, **kwargs)
+
+    monkeypatch.setattr(session.api, "call", lose_reply)
+    sleeps = []
+    monkeypatch.setattr(hosted, "time", SimpleNamespace(monotonic=lambda: 0, sleep=sleeps.append))
+    assert session.demo.run() == 1
+    assert session.demo.pod_id == "rented"
+    assert sleeps == [5]
+    assert session.events[-3:] == ["terminate", "close tunnel", ("stop", "frontend", "backend")]
+
+
+def test_lost_reply_waits_a_minute_for_a_pod_to_appear(session, hosted, monkeypatch):
+    times = []
+
+    def list_pods():
+        times.append(clock.now)
+        return []
+
+    clock = SimpleNamespace(now=0)
+    monkeypatch.setattr(hosted, "time", SimpleNamespace(
+        monotonic=lambda: clock.now, sleep=lambda delay: setattr(clock, "now", clock.now + delay)))
+    session.demo.api = session.api
+    monkeypatch.setattr(session.api, "our_pods", list_pods)
+    assert session.demo.recover_pod() is None
+    assert times == list(range(0, 61, 5))
+
+
+def test_cleanup_warns_when_no_pod_appears_after_a_lost_reply(session, monkeypatch, capsys):
+    session.demo.create_pending = True
+    session.demo.compose_started = True
+    session.demo.tunnel.process = session.demo.tunnel
+    monkeypatch.setattr(session.demo, "recover_pod", lambda: None)
+    assert session.demo.cleanup() is False
+    output = capsys.readouterr().out
+    assert f"RunPod may still have created {session.demo.name}" in output
+    assert "pod.py status in a minute" in output
+    assert "pod.py stop" in output and "https://www.console.runpod.io/pods" in output
+    assert session.events == ["close tunnel", ("stop", "frontend", "backend")]
+
+
+@pytest.mark.parametrize(("status", "tunnel_lost"), [(401, False), (402, False), (429, False), (402, True)])
+def test_does_not_poll_after_a_clear_refusal(session, hosted, monkeypatch, capsys, status, tunnel_lost):
+    def refuse(method, path, body, *, retry):
+        assert (method, path, retry) == ("POST", "/pods", False)
+        session.demo.tunnel.alive = not tunnel_lost
+        if status == 401:
+            raise hosted.pod.RunPodKeyError("RunPod refused the API key (401).")
+        return status, {"detail": "Rental refused"}
+
+    monkeypatch.setattr(session.api, "call", refuse)
+    assert session.demo.run() == 1
+    assert session.events.count("list pods") == 1
+    assert "terminate" not in session.events
+    assert (hosted.TUNNEL_LOST in capsys.readouterr().out) == tunnel_lost
+    assert session.events[-2:] == ["close tunnel", ("stop", "frontend", "backend")]
+
+
+def test_defers_interrupt_during_rental_and_ignores_another_during_cleanup(session, monkeypatch):
+    call = session.api.call
+
+    def interrupt(*args, **kwargs):
+        signal.raise_signal(signal.SIGINT)
+        return call(*args, **kwargs)
+
+    monkeypatch.setattr(session.api, "call", interrupt)
+    handler = signal.getsignal(signal.SIGINT)
+    assert session.demo.run() == 130
+    assert signal.getsignal(signal.SIGINT) == handler
+    assert session.demo.pod_id == "rented"
+    assert "launch" not in session.events
+    assert session.events[-3:] == ["terminate", "close tunnel", ("stop", "frontend", "backend")]
+
+
+@pytest.mark.parametrize("phase", ["follow", "watch"])
+def test_lost_tunnel_stops_the_demo(session, hosted, monkeypatch, capsys, phase):
+    if phase == "follow":
+        run = session.remote.run
+
+        def lose_during_follow(command, **kwargs):
+            if command.startswith("cat /root/stage"):
+                session.demo.tunnel.alive = False
+                return "setup"
+            return run(command, **kwargs)
+
+        monkeypatch.setattr(session.remote, "run", lose_during_follow)
+    else:
+        def lose_during_watch(self):
+            if "--watch" in self.args:
+                session.demo.tunnel.alive = False
+                return None
+            return 0
+
+        monkeypatch.setattr(session.compose, "poll", lose_during_watch)
+        monkeypatch.setattr(hosted, "stop_compose", lambda _: session.events.append("stop watch"))
+    assert session.demo.run() == 1
+    assert "The pod can no longer reach the backend. Start the demo again." in capsys.readouterr().out
+    assert ("stop watch" in session.events) == (phase == "watch")
+    assert session.events[-3:] == ["terminate", "close tunnel", ("stop", "frontend", "backend")]
+
+
+def test_reports_unconfirmed_termination_and_finishes_cleanup(session, hosted, monkeypatch, capsys):
+    monkeypatch.setattr(hosted.pod, "terminate", lambda *_: False)
+    assert session.demo.run() == 1
+    output = capsys.readouterr().out
+    assert "Could not confirm termination of rented" in output
+    assert "pod.py stop" in output and "https://www.console.runpod.io/pods" in output
+    assert output.splitlines()[-1] == "Hosted demo cleanup finished with errors. See above."
+    assert session.events[-2:] == ["close tunnel", ("stop", "frontend", "backend")]

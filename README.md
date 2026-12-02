@@ -126,7 +126,7 @@ rented GPU with `voice-pipeline/dev/pod.py` (see [voice-pipeline/dev/POD.md](voi
 By default that pod uses its own test page and token. To connect it to your local backend instead,
 follow "With the backend" in POD.md: it tunnels the backend to the pod, and
 `npm run dev -- --pipeline` then starts the stack with no mock, using the pod's settings from
-`backend/.env`. `npm run docker` always uses the mock.
+`backend/.env`. Plain `npm run docker` uses the mock.
 
 ### Tests
 
@@ -180,3 +180,35 @@ the frontend at the new backend port. A frontend you start on its own reads the 
   file and run `npm run setup` again.
 - **"Docker is not running"**: start Docker Desktop, or the Docker daemon on Linux, and run the
   command again.
+
+## Demo with the hosted Supabase and the real pipeline
+
+You need running Docker with Compose 2.25 or newer, Node.js 22.13 or newer,
+Python 3.9 or newer (`py` on Windows, `python3` elsewhere), the OpenSSH client
+(`ssh` and `ssh-keygen`), and `cloudflared` on PATH. Get the team's RunPod API
+key with permission to rent and terminate pods. Copy `.env.hosted.example` to
+the gitignored root `.env.hosted` and fill in the hosted project's URL and keys.
+In the hosted project's Auth settings, allow the redirect URL
+`http://localhost:3000/**`.
+
+From the repository root:
+
+```bash
+npm run docker -- --hosted
+```
+
+The frontend runs on port 3000. The backend uses `BACKEND_PORT` from the root
+`.env` (default 8000), and the GPU pod reaches it through a Cloudflare quick
+tunnel. The command asks you to confirm the hourly GPU price before renting.
+Billing starts at rental. Start about 25 minutes before the demo to allow for
+setup. Once setup has started, the pod stops itself after 30 minutes without
+a call. Keep gaps between calls under 30 minutes or pass `--idle-minutes`.
+
+The hosted command accepts `--engine`, `--llm`, `--max-price`, `--gpu`,
+`--community`, and `--idle-minutes`. GPU order considers stock as well as
+price. Use `--max-price` or `--gpu` to control cost. For a $1/hour cap, run
+`npm run docker -- --hosted --max-price 1`.
+
+Ctrl+C terminates the pod, closes the tunnel and stops the Docker services.
+A dropped tunnel ends the demo. Wait for the `Hosted demo cleanup finished`
+message before closing the window, even if the prompt has already returned.

@@ -19,13 +19,15 @@ Cloudflare.cloudflared; Linux: see Cloudflare's downloads page). The
 addresses change every time this starts. Anyone who has them can reach the
 backend while it runs, so share them only with the team. See voice-pipeline/dev/POD.md.
 
-AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI policy.
 """
 
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import http.server
+import queue
 import re
 import shutil
 import signal
@@ -62,14 +64,37 @@ class Tunnel:
         self.process: subprocess.Popen | None = None
         self.address = ""
 
-    def start(self, cloudflared: str) -> str:
-        self.process = subprocess.Popen(
-            [cloudflared, "tunnel", "--no-autoupdate", "--url", f"http://localhost:{self.port}"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, bufsize=1)
-        self.address = tunnel_address(iter(self.process.stderr.readline, ""))
-        # Keep reading so cloudflared never blocks on a full pipe.
-        threading.Thread(target=lambda: [None for _ in self.process.stderr], daemon=True).start()
-        return self.address
+    def start(self, cloudflared: str, *, defer_interrupts=nullcontext, **process_options) -> str:
+        with defer_interrupts():
+            self.process = subprocess.Popen(
+                [cloudflared, "tunnel", "--no-autoupdate", "--url", f"http://localhost:{self.port}"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, bufsize=1,
+                **process_options)
+        result = queue.Queue()
+        stream = self.process.stderr
+
+        def read_address():
+            with stream:
+                try:
+                    result.put(tunnel_address(iter(stream.readline, "")))
+                except TunnelError as e:
+                    result.put(e)
+                # Keep reading so cloudflared never blocks on a full pipe.
+                for _ in stream:
+                    pass
+
+        threading.Thread(target=read_address, daemon=True).start()
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            try:
+                address = result.get(timeout=1)
+            except queue.Empty:
+                continue
+            if isinstance(address, TunnelError):
+                raise address
+            self.address = address
+            return address
+        raise TunnelError("cloudflared did not print a tunnel address")
 
     def stop(self) -> None:
         if self.process and self.process.poll() is None:
@@ -78,6 +103,7 @@ class Tunnel:
                 self.process.wait(10)
             except subprocess.TimeoutExpired:
                 self.process.kill()
+                self.process.wait()
 
 
 def allowed(method: str, path: str) -> bool:
