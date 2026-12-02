@@ -99,7 +99,7 @@ of each module.
 
 ## GPU runs so far
 
-As of 2026-11-17.
+As of 2026-12-02.
 
 - 2026-11-16 (A40): a person called it with their own recorded voice; first
   audio about 1.2 s, scoring about 4 s, the `completed` ending worked. Found
@@ -111,8 +111,8 @@ As of 2026-11-17.
   Qwen3-14B-FP8. Qwen3-32B does not fit beside the speech models on 48 GB;
   `pod/setup.sh` now refuses a model that cannot fit.
 - Voice: on an H100, Ming-3.0-tts-0.5B and Fish Audio Drama 3 both sounded
-  much closer to the speaker than Chatterbox (one listener). Ming is
-  preferred so far, for its size. Both are wired in as `TTS_ENGINE=ming` and
+  much closer to the speaker than Chatterbox (one listener). Ming was
+  preferred then (until 2026-12-02), for its size. Both are wired in as `TTS_ENGINE=ming` and
   `drama` (`tts/served.py`, `pod/voice_engine.sh`, `pod/ming_server.py`).
   Drama 3 needs an 80 GB card.
 - 2026-12-02: the team uses Drama, now `pod.py`'s default. On an L40S, Ming

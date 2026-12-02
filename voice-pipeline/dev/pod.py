@@ -636,7 +636,9 @@ def cmd_start(api: RunPod, args: argparse.Namespace) -> None:
     if existing and not args.another:
         say("A pod is already running for the team, so none was started:")
         for pod in existing:
-            show_pod(api, pod)
+            engine = (show_pod(api, pod).get("env") or {}).get("TTS_ENGINE")
+            if engine and engine != args.engine:
+                say(f"  It runs {engine}, not {args.engine}.")
         say("Use that one, or stop it first. (--another starts a second one, at a second price.)")
         return
 
@@ -720,14 +722,16 @@ def server_ready(pod_id: str) -> bool:
         return False
 
 
-def show_pod(api: RunPod, pod: dict) -> None:
+def show_pod(api: RunPod, pod: dict) -> dict:
+    """Print a pod's state and how to use it. Returns the pod as just read."""
     pod = api.pod(pod["id"]) or pod
     env = pod.get("env") or {}
     gpu = (pod.get("gpu") or {}).get("id", "?")
     say(f"Pod {pod['id']} ({pod.get('name')}): {str(pod.get('status')).lower()}, {gpu}, "
+        f"voice engine {env.get('TTS_ENGINE', '?')}, "
         f"${float(pod.get('cost') or 0):.2f}/h, created {pod.get('createdAt', '?')}")
     if pod.get("status") != "RUNNING":
-        return
+        return pod
     token = env.get("PIPELINE_DEV_TOKEN")
     if server_ready(pod["id"]):
         say("  setup: ready")
@@ -737,7 +741,7 @@ def show_pod(api: RunPod, pod: dict) -> None:
                 say(f"    {line}")
         elif token:
             say(f"  make a call: {call_link(pod['id'], token)}")
-        return
+        return pod
     lines = api.log_lines(pod["id"])
     if isinstance(lines, str):
         say(f"  setup: in progress (its progress could not be read: {lines})")
@@ -747,6 +751,7 @@ def show_pod(api: RunPod, pod: dict) -> None:
             say("    " + line)
     else:
         say("  setup: in progress (no progress lines yet)")
+    return pod
 
 
 def cmd_status(api: RunPod, args: argparse.Namespace) -> None:
