@@ -13,6 +13,7 @@ from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.errors import api_error, error_responses, merge_responses
 from app.integrations.identity_verification import (
     DiditClient,
+    ExpectedName,
     IdentityVerificationError,
     get_didit_client,
     optional_didit_client,
@@ -74,6 +75,8 @@ async def start_verification(
     `GET /users/me/verification`.
 
     Clients cannot mark themselves verified; only the provider's result does.
+    The provider also checks that the name on the ID matches the profile's
+    first and last name, and declines the session if it doesn't.
     """
     profile = await _profile(supabase_db, user.user_id)
     verified = profile["verified_at"] is not None
@@ -102,6 +105,7 @@ async def start_verification(
             settings.didit_workflow_id,
             vendor_data=str(user.user_id),
             callback=settings.identity_verification_return_url,
+            expected_name=ExpectedName(profile["first_name"], profile["last_name"]),
         )
         row = await record_session(supabase_db, user.user_id, session)
     except IdentityVerificationError as exc:
@@ -146,7 +150,9 @@ async def get_verification(
 
 
 async def _profile(supabase_db: SupabaseDatabase, user_id: UUID) -> dict[str, Any]:
-    rows = await supabase_db.select("users", {"id": f"eq.{user_id}"}, "id,verified_at")
+    rows = await supabase_db.select(
+        "users", {"id": f"eq.{user_id}"}, "id,verified_at,first_name,last_name"
+    )
     if not rows:
         api_error(
             status.HTTP_404_NOT_FOUND,
