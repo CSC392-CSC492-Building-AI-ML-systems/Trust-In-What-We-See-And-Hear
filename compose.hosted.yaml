@@ -15,9 +15,9 @@ services:
       SUPABASE_URL: ${SUPABASE_URL:?Set SUPABASE_URL in .env.hosted}
       SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:?Set SUPABASE_PUBLISHABLE_KEY in .env.hosted}
       SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:?Set SUPABASE_SECRET_KEY in .env.hosted}
-      # New users must verify their identity, so the demo cannot work without Didit.
-      DIDIT_API_KEY: ${DIDIT_API_KEY:?Set DIDIT_API_KEY in .env.hosted}
-      DIDIT_WORKFLOW_ID: ${DIDIT_WORKFLOW_ID:?Set DIDIT_WORKFLOW_ID in .env.hosted}
+      # New users must verify their identity with Didit; without it only verified accounts work.
+      DIDIT_API_KEY: ${DIDIT_API_KEY:-}
+      DIDIT_WORKFLOW_ID: ${DIDIT_WORKFLOW_ID:-}
       IDENTITY_VERIFICATION_RETURN_URL: ${IDENTITY_VERIFICATION_RETURN_URL:-http://localhost:3000/verify-identity}
       PIPELINE_WS_URL: ${PIPELINE_WS_URL:-}
       PIPELINE_BACKEND_SECRET: ${PIPELINE_BACKEND_SECRET:-}

@@ -23,8 +23,9 @@ import pod
 import tunnels
 
 HOSTED_KEYS = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY")
-# New users must verify their identity with Didit before they can use the app.
-REQUIRED_KEYS = (*HOSTED_KEYS, "DIDIT_API_KEY", "DIDIT_WORKFLOW_ID")
+# New users must verify their identity with Didit before they can use the app. Without these, only
+# accounts that are already verified can, so the demo warns but still runs.
+DIDIT_KEYS = ("DIDIT_API_KEY", "DIDIT_WORKFLOW_ID")
 COMPOSE = ["docker", "compose", "--project-name", "tiwwsah-hosted", "--env-file", ".env.hosted",
            "-f", "compose.yaml", "-f", "compose.hosted.yaml"]
 SERVICES = ("frontend", "backend")
@@ -57,7 +58,7 @@ def validate_env(file: Path) -> None:
     values = {}
     for line in contents.splitlines():
         key, equals, value = line.partition("=")
-        if equals and key.strip() in REQUIRED_KEYS:
+        if equals and key.strip() in (*HOSTED_KEYS, *DIDIT_KEYS):
             value = value.strip()
             if value.startswith(("'", '"')):
                 value, quote, _ = value[1:].partition(value[0])
@@ -66,9 +67,13 @@ def validate_env(file: Path) -> None:
             else:
                 value = re.split(r"\s+#", value, maxsplit=1)[0]
             values[key.strip()] = value.strip()
-    missing = [key for key in REQUIRED_KEYS if not values.get(key)]
+    missing = [key for key in HOSTED_KEYS if not values.get(key)]
     if missing:
         raise pod.PodError("Set these in .env.hosted: " + ", ".join(missing))
+    missing_didit = [key for key in DIDIT_KEYS if not values.get(key)]
+    if missing_didit:
+        pod.say(f"Warning: {' and '.join(missing_didit)} not set in .env.hosted. New users cannot verify "
+                "their identity, so only accounts that are already verified can use the demo.")
     try:
         url = urlsplit(values["SUPABASE_URL"])
         host = (url.hostname or "").rstrip(".")
@@ -145,7 +150,7 @@ class Demo:
 
     def compose_env(self) -> dict[str, str]:
         # Shell Supabase and Didit settings would take precedence over --env-file.
-        masked = (*REQUIRED_KEYS, "IDENTITY_VERIFICATION_RETURN_URL", "RUNPOD_API_KEY")
+        masked = (*HOSTED_KEYS, *DIDIT_KEYS, "IDENTITY_VERIFICATION_RETURN_URL", "RUNPOD_API_KEY")
         env = {key: value for key, value in os.environ.items() if key.upper() not in masked}
         env.update(BACKEND_PORT=self.backend_port, PIPELINE_WS_URL=self.ws_url, PIPELINE_HTTP_URL=self.http_url,
                    PIPELINE_BACKEND_SECRET=self.secret)

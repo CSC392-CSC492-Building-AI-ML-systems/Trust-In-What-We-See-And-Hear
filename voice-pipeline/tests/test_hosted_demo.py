@@ -52,11 +52,20 @@ def test_env_requires_the_file_and_all_three_values(hosted, tmp_path):
     file.write_text(SETTINGS.replace("dummy-private", "'dummy-private"))
     with pytest.raises(hosted.pod.PodError, match="Close the quoted value for SUPABASE_SECRET_KEY"):
         hosted.validate_env(file)
-    file.write_text(SETTINGS.replace("DIDIT_WORKFLOW_ID=dummy-workflow", "DIDIT_WORKFLOW_ID="))
-    with pytest.raises(hosted.pod.PodError, match="Set these in .env.hosted: DIDIT_WORKFLOW_ID"):
-        hosted.validate_env(file)
     file.write_text(SETTINGS)
     hosted.validate_env(file)
+
+
+def test_env_without_didit_warns_but_is_accepted(hosted, tmp_path, capsys):
+    file = tmp_path / ".env.hosted"
+    file.write_text(SETTINGS.replace("DIDIT_WORKFLOW_ID=dummy-workflow", "DIDIT_WORKFLOW_ID="))
+    hosted.validate_env(file)
+    output = capsys.readouterr().out
+    assert output.startswith("Warning: DIDIT_WORKFLOW_ID not set in .env.hosted.")
+    assert "only accounts that are already verified" in output
+    file.write_text(SETTINGS)
+    hosted.validate_env(file)
+    assert capsys.readouterr().out == ""
 
 
 @pytest.fixture
@@ -146,7 +155,7 @@ def session(hosted, tmp_path, monkeypatch):
             assert command[:len(hosted.COMPOSE)] == hosted.COMPOSE
             assert cwd == tmp_path
             assert env["BACKEND_PORT"] == "8002"
-            assert not set((*hosted.REQUIRED_KEYS, "IDENTITY_VERIFICATION_RETURN_URL",
+            assert not set((*hosted.HOSTED_KEYS, *hosted.DIDIT_KEYS, "IDENTITY_VERIFICATION_RETURN_URL",
                             "RUNPOD_API_KEY")) & env.keys()
             self.args = tuple(command[len(hosted.COMPOSE):])
             events.append(self.args)
