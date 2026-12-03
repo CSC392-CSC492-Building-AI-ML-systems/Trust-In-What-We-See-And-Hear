@@ -370,7 +370,7 @@ create table public.call_results (
 
 ### `user_reports` (reportUser, getReports)
 
-One row per report of a user by another (migration `0008`). The reporter comes from the access
+One row per report of a user by another (migration `0009`). The reporter comes from the access
 token. A user can report the same person more than once.
 
 ```sql
@@ -467,7 +467,7 @@ create policy "read scenarios" on public.scam_scenarios
 
 `identity_verifications` (migration `0006`) has RLS on and no policies, so clients cannot read or
 write it at all; `GET /users/me/verification` returns the user's own status through the backend.
-`user_reports` (migration `0008`) is also closed to clients.
+`user_reports` (migration `0009`) is also closed to clients.
 
 Friends cannot read each other's `users` rows through RLS, because policies apply to whole rows and
 would expose onboarding answers. `getFriendsList` returns only the safe fields
