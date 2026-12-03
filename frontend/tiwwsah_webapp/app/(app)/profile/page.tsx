@@ -1,12 +1,12 @@
 "use client";
-
-// AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
-
 import { UserRound } from "lucide-react";
 import {useState, useEffect} from "react";
 import {apiFetch} from "../../../lib/api-fetch";
 import {apiFromData} from "../../../lib/api-fromdata";
 import VoiceRecorder from "./voiceTraining";
+import {OnboardingForm} from "./editOnboarding";
+
+// AI-assisted code (written with ChatGPT), cited per the CSC398 AI policy.
 
 export default function ProfilePage() {
     const [username, setUserName] = useState("");
@@ -16,89 +16,39 @@ export default function ProfilePage() {
     const[loaded, isLoaded] = useState(false);
     const[editing, isEditing] = useState(false);
     const[clicked, Clicked] = useState(false);
-    const[profile, setProfile] = useState({ username: "", firstName:"", lastName:"" });
     const empty = "Loading...";
 
-    useEffect(() => {
-        async function loadUser() {
-            try{
-                const response = await apiFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/users/me`,"GET")
-                if (!response.ok) {
-                    throw new Error("Unable to load profile");
-                }
-                const data = await response.json()
-                setUserName(data.username);
-                // TODO: ASK WHICH VERIFICATION FROM THE API IS USE
-                isVerified(data.verified);
-                setFirstName(data.first_name);
-                setLastName(data.last_name);
-                setProfile({username: data.username, firstName: data.first_name, lastName: data.last_name});
-                isLoaded(true);
+    async function loadUser() {
+        try{
+            isLoaded(false);
+            const response = await apiFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/users/me`,"GET")
+            if (!response.ok) {
+                throw new Error("Unable to load profile");
             }
-            catch(ex){
-                console.error(ex);
-            }
+            const data = await response.json()
+            setUserName(data.username);
+            isVerified(data.verified);
+            setFirstName(data.first_name);
+            setLastName(data.last_name);
+            isLoaded(true);
         }
-        void loadUser();
-    }, []);
+        catch(ex){
+            console.error(ex);
+        }
+    }
 
     function checkStatus() {
         if (verified) {return (<span>Verified</span>);}
         else {return(<span>Unverified</span>);}
     }
 
-    function setNewInfo(){
-        setProfile({username: username, firstName: firstName, lastName: lastName});
-        isEditing(false);
-    }
-
-    function revertChanges(){
-        setUserName(profile.username);
-        setFirstName(profile.firstName);
-        setLastName(profile.lastName);
-    }
+    useEffect(() => { loadUser(); }, []);
 
     function updateProfile() {
         return (
             <div className="info_container">
-                <div className="profile">
-                    <div className="profile_icon"><UserRound aria-hidden="true"/></div>
-                    <button className="update_button" onClick={() => setNewInfo()}> Save Edits </button>
-                </div>
-                <div className="profile_info">
-                    <b>Username:</b>
-                    <br/>
-                    <div className="profile_text">{
-                        <input
-                            value={username}
-                            onChange={(e) =>
-                                setUserName( e.target.value )
-                            }
-                        />}
-                    </div>
-                    <b>First Name:</b>
-                    <br/>
-                    <div className="profile_text">{
-                        <input
-                        value={firstName}
-                        onChange={(e) =>
-                            setFirstName(e.target.value)
-                        }
-                    />}</div>
-                    <b>Last Name:</b>
-                    <br/>
-                    <div className="profile_text">{
-                        <input
-                            value={lastName}
-                            onChange={(e) =>
-                                setLastName( e.target.value)
-                            }
-                        />
-                    }</div>
-                    <b>Verification Status:</b>
-                    <br/>
-                    <div className="profile_text">{checkStatus()}</div>
-                </div>
+                <OnboardingForm isEditing={true}
+                                onFinish={() => isEditing(false)}/>
             </div>);
     }
 
@@ -110,6 +60,8 @@ export default function ProfilePage() {
     function voiceTraining(){
         if (!clicked) {return (
             <div>
+                <br/>
+                <br/>
                 <button className="vt_button" onClick={() => Clicked(true)}>
                     Voice Training
                 </button>
@@ -118,6 +70,8 @@ export default function ProfilePage() {
         else {
             return (
                 <section>
+                    <br/>
+                    <br/>
                 <div className="voice_training_section">
                     <VoiceRecorder/>
                     <br/>
@@ -132,14 +86,19 @@ export default function ProfilePage() {
         }
     }
 
+    // Taken from Adrien's Section
+    function initials() {
+        return `${firstName[0] ?? ""}${lastName[0] ?? ""}`.toUpperCase();
+    }
+
     function information(){
         if (!loaded) {
             return (
                 <section>
                 <div className="info_container">
                     <div className="profile">
-                        <div className="profile_icon"><UserRound aria-hidden="true"/></div>
-                        <button className="update_button" onClick={() => isEditing(true)}> Edit Profile </button>
+                        <div className="profile_icon">{initials()}</div>
+                        <button className="update_button" onClick={() => isEditing(true)}> Edit Onboarding Answers </button>
                     </div>
                     <div className="profile_info">
                         <b>Username:</b>
@@ -169,22 +128,30 @@ export default function ProfilePage() {
                 <section>
                 <div className="info_container">
                     <div className="profile">
-                        <div className="profile_icon"><UserRound aria-hidden="true"/></div>
-                        <button className="update_button" onClick={() => isEditing(true)}> Edit Profile </button>
+                        <div className="profile_icon">{initials()}</div>
+                        <button className="update_button" onClick={() => isEditing(true)}> Edit Onboarding Answers </button>
                     </div>
                     <div className="profile_info">
                         <b>Username:</b>
                         <br/>
-                        <div className="profile_text">{username}</div>
+                        <div className="profile_text">
+                            <div className="text_highlight">{username}</div>
+                        </div>
                         <b>First Name:</b>
                         <br/>
-                        <div className="profile_text">{firstName}</div>
+                        <div className="profile_text">
+                            <div className="text_highlight">{firstName}</div>
+                        </div>
                         <b>Last Name:</b>
                         <br/>
-                        <div className="profile_text">{lastName}</div>
+                        <div className="profile_text">
+                            <div className="text_highlight">{lastName}</div>
+                        </div>
                         <b>Verification Status:</b>
                         <br/>
-                        <div className="profile_text">{checkStatus()}</div>
+                        <div className="profile_text">
+                            <div className="text_highlight">{checkStatus()}</div>
+                        </div>
                     </div>
                 </div>
                 <div>{voiceTraining()}</div>
@@ -198,7 +165,8 @@ export default function ProfilePage() {
           <header className="page-header">
               <div>
                   <h1>Profile</h1>
-                  <p>Control how you&apos;re identified by others and review your verification status</p>
+                  <p>Control how you're identified by others and review your verification status</p>
+                  <br />
               </div>
           </header>
         <div className="profile_card">

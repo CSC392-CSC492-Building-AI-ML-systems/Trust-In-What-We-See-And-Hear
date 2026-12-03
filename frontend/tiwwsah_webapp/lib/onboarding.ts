@@ -412,3 +412,24 @@ export function withRandomSuffix(username: string): string {
   const suffix = String(Math.floor(1000 + Math.random() * 9000));
   return `${username.slice(0, USERNAME_MAX_LENGTH - suffix.length - 1)}_${suffix}`;
 }
+
+// For edit profile
+export function parseSavedAnswer(value: unknown): {
+  value: string;
+  note: string;
+} {
+  if (typeof value !== "string") {
+    return { value: "", note: "" };
+  }
+
+  const match = value.match(/^(.*?)\s+\((.*)\)$/);
+
+  if (!match) {
+    return { value, note: "" };
+  }
+
+  return {
+    value: match[1],
+    note: match[2],
+  };
+}
