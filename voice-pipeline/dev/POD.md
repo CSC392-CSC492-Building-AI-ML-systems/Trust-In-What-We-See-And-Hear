@@ -4,7 +4,9 @@ The pipeline needs a large GPU, so we rent one from RunPod by the hour.
 `pod.py` rents it, sets it up and gives you a link for test calls in the
 browser. It works on Windows, macOS and Linux.
 
-A pod costs about $0.60 to $1.10 an hour on the team's account, and setup
+A pod with the default voice engine, Drama, needs an 80 GB card and costs
+about $2.10 to $2.20 an hour on the team's account (`--engine ming` fits a
+48 GB card, about $0.60 to $1.10 an hour). Setup
 takes 5 to 25 minutes, depending on the machine RunPod gives you. It stops itself after 30 minutes without a call, but
 run `stop` when you are done.
 
@@ -52,8 +54,8 @@ page, or else the `--voice` file of whoever started the pod.
 
 | Option | Meaning |
 |---|---|
-| `--engine chatterbox` | Use the Chatterbox voice instead of Ming |
-| `--engine drama` | Use Fish Audio Drama 3, which streams its audio so the caller starts sooner. Needs an 80 GB card (about $2.10/h) |
+| `--engine ming` | Use Ming-3.0-tts instead of Drama. It fits a 48 GB card (about $0.60 to $1.10/h), but it makes each chunk whole and slower than it plays, so the caller pauses between sentences |
+| `--engine chatterbox` | Use the Chatterbox voice instead of Drama (48 GB) |
 | `--max-price 1.5` | Highest hourly price to accept (default 2.50) |
 | `--gpu L40S` | Only rent this GPU type (default: the cheapest that fits) |
 | `--community` | Also try RunPod's cheaper, less reliable community cloud |
