@@ -11,6 +11,7 @@ from app.api.schemas import Page, Pagination
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.errors import api_error, error_responses
 from app.integrations.supabase import (
+    SupabaseConflictError,
     SupabaseDatabase,
     SupabaseForeignKeyError,
     get_supabase_db,
@@ -22,6 +23,8 @@ router = APIRouter(prefix="/reports", tags=["Reports"])
 
 CurrentUser = Annotated[AuthenticatedUser, Depends(get_current_user)]
 SupabaseDb = Annotated[SupabaseDatabase, Depends(get_supabase_db)]
+
+REPORT_PAIR_CONSTRAINT = "user_reports_pair_idx"
 
 REPORT_COLUMNS = "id,reporter_id,reported_user_id,reason,created_at"
 REPORT_DETAILS_COLUMNS = (
@@ -51,13 +54,17 @@ async def require_admin(request: Request, user: CurrentUser) -> None:
         **error_responses(
             status.HTTP_409_CONFLICT,
             ("profile_required", "The current user has not finished onboarding."),
+            ("already_reported", "The current user already reported this user."),
         ),
     },
 )
 async def report_user(
     payload: ReportCreate, user: CurrentUser, supabase_db: SupabaseDb
 ) -> ReportResponse:
-    """Report another user. They do not have to be a friend, and are not told."""
+    """Report another user. They do not have to be a friend, and are not told.
+
+    Each user can be reported once by the same person.
+    """
     reported_id = payload.reported_user_id
     if reported_id == user.user_id:
         api_error(
@@ -84,6 +91,14 @@ async def report_user(
     except SupabaseForeignKeyError:
         # A user's account was deleted since the check above.
         _user_not_found()
+    except SupabaseConflictError as exc:
+        if exc.constraint == REPORT_PAIR_CONSTRAINT:
+            api_error(
+                status.HTTP_409_CONFLICT,
+                "already_reported",
+                "You have already reported this user.",
+            )
+        raise
     return ReportResponse(**created)
 
 
@@ -101,7 +116,7 @@ async def get_reports(
 ) -> Page[ReportDetails]:
     """List every report with the reported user, newest first. Admins only.
 
-    A user who was reported more than once appears once per report.
+    A user reported by several people appears once per report.
     """
     rows = await supabase_db.select(
         "user_reports",

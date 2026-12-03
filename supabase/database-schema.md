@@ -371,7 +371,7 @@ create table public.call_results (
 ### `user_reports` (reportUser, getReports)
 
 One row per report of a user by another (migration `0009`). The reporter comes from the access
-token. A user can report the same person more than once.
+token. A user can report the same person only once.
 
 ```sql
 create table public.user_reports (
@@ -383,7 +383,8 @@ create table public.user_reports (
   check (reporter_id <> reported_user_id)
 );
 
-create index user_reports_reporter_id_idx on public.user_reports (reporter_id);
+-- A user can report the same person only once
+create unique index user_reports_pair_idx on public.user_reports (reporter_id, reported_user_id);
 create index user_reports_reported_user_id_idx on public.user_reports (reported_user_id);
 ```
 

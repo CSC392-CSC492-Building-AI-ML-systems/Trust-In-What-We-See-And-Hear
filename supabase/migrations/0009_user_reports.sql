@@ -15,7 +15,8 @@ create table public.user_reports (
   check (reporter_id <> reported_user_id)
 );
 
-create index user_reports_reporter_id_idx on public.user_reports (reporter_id);
+-- A user can report the same person only once
+create unique index user_reports_pair_idx on public.user_reports (reporter_id, reported_user_id);
 create index user_reports_reported_user_id_idx on public.user_reports (reported_user_id);
 
 alter table public.user_reports enable row level security;

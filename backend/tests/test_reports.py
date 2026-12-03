@@ -57,6 +57,14 @@ def test_account_deleted_during_report_is_404(db_client, db):
     assert response.json()["detail"]["code"] == "user_not_found"
 
 
+def test_reporting_the_same_user_again_is_409(db_client, db):
+    db.on("GET", "users", rows({"id": str(ME)}, {"id": str(OTHER)}))
+    db.on("POST", "user_reports", postgres_error("23505", "user_reports_pair_idx"))
+    response = db_client.post(URL, json=PAYLOAD)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "already_reported"
+
+
 @pytest.mark.parametrize(
     "change",
     [
