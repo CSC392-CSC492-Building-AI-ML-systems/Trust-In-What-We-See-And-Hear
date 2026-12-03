@@ -23,9 +23,13 @@ import pod
 import tunnels
 
 HOSTED_KEYS = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY")
+# New users must verify their identity with Didit before they can use the app.
+REQUIRED_KEYS = (*HOSTED_KEYS, "DIDIT_API_KEY", "DIDIT_WORKFLOW_ID")
 COMPOSE = ["docker", "compose", "--project-name", "tiwwsah-hosted", "--env-file", ".env.hosted",
            "-f", "compose.yaml", "-f", "compose.hosted.yaml"]
 SERVICES = ("frontend", "backend")
+
+
 def pod_command(executable: str = sys.executable, windows: bool = os.name == "nt") -> str:
     """How to run pod.py with this interpreter: `npm run demo` uses the one uv provides, and there
     may be no `py` or `python3`. On Windows it is for PowerShell, the usual shell: any unusual
@@ -47,13 +51,13 @@ def validate_env(file: Path) -> None:
         contents = file.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         raise pod.PodError("Create a root .env.hosted from .env.hosted.example with the team's "
-                           "hosted Supabase settings.") from None
+                           "hosted Supabase and Didit settings.") from None
     except UnicodeError:
         raise pod.PodError(".env.hosted must be a UTF-8 file.") from None
     values = {}
     for line in contents.splitlines():
         key, equals, value = line.partition("=")
-        if equals and key.strip() in HOSTED_KEYS:
+        if equals and key.strip() in REQUIRED_KEYS:
             value = value.strip()
             if value.startswith(("'", '"')):
                 value, quote, _ = value[1:].partition(value[0])
@@ -62,7 +66,7 @@ def validate_env(file: Path) -> None:
             else:
                 value = re.split(r"\s+#", value, maxsplit=1)[0]
             values[key.strip()] = value.strip()
-    missing = [key for key in HOSTED_KEYS if not values.get(key)]
+    missing = [key for key in REQUIRED_KEYS if not values.get(key)]
     if missing:
         raise pod.PodError("Set these in .env.hosted: " + ", ".join(missing))
     try:
@@ -130,6 +134,7 @@ class Demo:
         self.backend_port = os.environ.get("BACKEND_PORT") or "8000"
         self.secret = secrets.token_urlsafe(32)
         self.ws_url = ""
+        self.http_url = ""
         self.compose_started = False
         self.tunnel = tunnels.Tunnel("backend")
         self.api = None
@@ -139,10 +144,10 @@ class Demo:
         self.create_pending = False
 
     def compose_env(self) -> dict[str, str]:
-        # Shell Supabase settings would take precedence over --env-file.
-        masked = (*HOSTED_KEYS, "RUNPOD_API_KEY")
+        # Shell Supabase and Didit settings would take precedence over --env-file.
+        masked = (*REQUIRED_KEYS, "IDENTITY_VERIFICATION_RETURN_URL", "RUNPOD_API_KEY")
         env = {key: value for key, value in os.environ.items() if key.upper() not in masked}
-        env.update(BACKEND_PORT=self.backend_port, PIPELINE_WS_URL=self.ws_url,
+        env.update(BACKEND_PORT=self.backend_port, PIPELINE_WS_URL=self.ws_url, PIPELINE_HTTP_URL=self.http_url,
                    PIPELINE_BACKEND_SECRET=self.secret)
         return env
 
@@ -285,6 +290,7 @@ class Demo:
             raise pod.PodError("The setup failed; the reason is above.")
 
         self.ws_url = pod.proxy_ws_url(created["id"])
+        self.http_url = pod.proxy_http_url(created["id"])
         self.compose("up", "-d", "--no-deps", "backend", monitor_tunnel=True)
         pod.say("Demo ready at http://localhost:3000")
         self.compose("up", "--watch", *SERVICES, monitor_tunnel=True)

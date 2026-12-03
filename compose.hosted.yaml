@@ -1,5 +1,5 @@
 # Override for `npm run demo`.
-# AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+# AI-assisted code (written with Codex and Claude Code), cited per the CSC398 AI policy.
 
 name: tiwwsah-hosted
 
@@ -15,8 +15,15 @@ services:
       SUPABASE_URL: ${SUPABASE_URL:?Set SUPABASE_URL in .env.hosted}
       SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:?Set SUPABASE_PUBLISHABLE_KEY in .env.hosted}
       SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:?Set SUPABASE_SECRET_KEY in .env.hosted}
+      # New users must verify their identity, so the demo cannot work without Didit.
+      DIDIT_API_KEY: ${DIDIT_API_KEY:?Set DIDIT_API_KEY in .env.hosted}
+      DIDIT_WORKFLOW_ID: ${DIDIT_WORKFLOW_ID:?Set DIDIT_WORKFLOW_ID in .env.hosted}
+      IDENTITY_VERIFICATION_RETURN_URL: ${IDENTITY_VERIFICATION_RETURN_URL:-http://localhost:3000/verify-identity}
       PIPELINE_WS_URL: ${PIPELINE_WS_URL:-}
       PIPELINE_BACKEND_SECRET: ${PIPELINE_BACKEND_SECRET:-}
+      # The pod checks voice recordings at its HTTPS address; empty until the pod is ready.
+      PIPELINE_HTTP_URL: ${PIPELINE_HTTP_URL:-}
+      VOICE_CHECK_MOCK: "false"
       PIPELINE_SUPABASE_URL: ""
     networks: !reset []
 

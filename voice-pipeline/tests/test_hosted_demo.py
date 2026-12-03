@@ -20,6 +20,8 @@ SUPABASE_URL = 'https://supabase.example.test' # comment
 
 SUPABASE_PUBLISHABLE_KEY="dummy-public"
 SUPABASE_SECRET_KEY=dummy-private # comment
+DIDIT_API_KEY=dummy-didit-key
+DIDIT_WORKFLOW_ID=dummy-workflow
 """
 
 
@@ -50,6 +52,9 @@ def test_env_requires_the_file_and_all_three_values(hosted, tmp_path):
     file.write_text(SETTINGS.replace("dummy-private", "'dummy-private"))
     with pytest.raises(hosted.pod.PodError, match="Close the quoted value for SUPABASE_SECRET_KEY"):
         hosted.validate_env(file)
+    file.write_text(SETTINGS.replace("DIDIT_WORKFLOW_ID=dummy-workflow", "DIDIT_WORKFLOW_ID="))
+    with pytest.raises(hosted.pod.PodError, match="Set these in .env.hosted: DIDIT_WORKFLOW_ID"):
+        hosted.validate_env(file)
     file.write_text(SETTINGS)
     hosted.validate_env(file)
 
@@ -64,6 +69,8 @@ def session(hosted, tmp_path, monkeypatch):
     monkeypatch.setenv("SUPABASE_URL", "https://wrong.example.test")
     monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "wrong-public")
     monkeypatch.setenv("SUPABASE_SECRET_KEY", "wrong-private")
+    monkeypatch.setenv("DIDIT_API_KEY", "wrong-didit-key")
+    monkeypatch.setenv("IDENTITY_VERIFICATION_RETURN_URL", "https://wrong.example.test")
     monkeypatch.setenv("RUNPOD_API_KEY", "dummy-runpod-key")
     monkeypatch.setattr(hosted.pod, "load_key", lambda _: "dummy-key")
     monkeypatch.setattr(hosted.pod, "ssh_key", lambda: key)
@@ -139,7 +146,8 @@ def session(hosted, tmp_path, monkeypatch):
             assert command[:len(hosted.COMPOSE)] == hosted.COMPOSE
             assert cwd == tmp_path
             assert env["BACKEND_PORT"] == "8002"
-            assert not set((*hosted.HOSTED_KEYS, "RUNPOD_API_KEY")) & env.keys()
+            assert not set((*hosted.REQUIRED_KEYS, "IDENTITY_VERIFICATION_RETURN_URL",
+                            "RUNPOD_API_KEY")) & env.keys()
             self.args = tuple(command[len(hosted.COMPOSE):])
             events.append(self.args)
             if self.args[0] == "pull":
@@ -147,8 +155,10 @@ def session(hosted, tmp_path, monkeypatch):
                 assert env["PIPELINE_BACKEND_SECRET"] == demo.secret
                 pull_env.update(env)
             if self.args[0] == "up":
-                ready_url = "wss://rented-8001.proxy.runpod.net"
-                assert env["PIPELINE_WS_URL"] == ("" if "--build" in self.args else ready_url)
+                ready = "--build" not in self.args
+                assert env["PIPELINE_WS_URL"] == ("wss://rented-8001.proxy.runpod.net" if ready else "")
+                # The backend checks voice recordings on the pod once it is ready.
+                assert env["PIPELINE_HTTP_URL"] == ("https://rented-8001.proxy.runpod.net" if ready else "")
                 assert env["PIPELINE_BACKEND_SECRET"] == demo.secret
 
         def poll(self):

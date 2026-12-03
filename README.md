@@ -205,9 +205,31 @@ You need running Docker with Compose 2.25 or newer, Node.js 22.13 or newer,
 [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.9 or newer, and the OpenSSH
 client (`ssh` and `ssh-keygen`) on PATH. Get the team's RunPod API key with
 permission to rent and terminate pods. Copy `.env.hosted.example` to
-the gitignored root `.env.hosted` and fill in the hosted project's URL and keys.
+the gitignored root `.env.hosted` and fill in the hosted project's URL and keys,
+and the Didit API key and workflow ID. New users must verify their identity before
+they can use the app, so the demo refuses to start without them. A Didit Sandbox
+key lets each user approve their own check, but the hosted database then records
+them as verified like any real check, and they are not asked again with a Live key.
 In the hosted project's Auth settings, allow the redirect URL
 `http://localhost:3000/**`.
+
+**Accounts for people outside the team.** Supabase's built-in email sender only
+sends to members of the project's Supabase team, and only a few emails an hour.
+Anyone else who signs up gets "Email address not authorized". Before people
+outside the team (TAs, for example) use the demo, do one of these:
+
+- Create their accounts beforehand. In the Supabase dashboard, go to
+  Authentication, then Users, then Add user, and tick Auto Confirm User; no email
+  is sent. Onboarding takes the user's first and last name from their sign-up
+  details, which that form does not set, so then add them in the SQL Editor:
+
+  ```sql
+  update auth.users
+  set raw_user_meta_data = raw_user_meta_data || '{"first_name": "Ada", "last_name": "Lovelace"}'
+  where email = 'ta@example.com';
+  ```
+- Set up a custom SMTP sender in the project's Auth settings. They can then sign
+  up themselves.
 
 The demo runs on the Python 3.14 that uv provides, the same as the backend.
 Without uv, the command offers to install it (`--yes` installs it without
@@ -228,9 +250,11 @@ after 30 minutes without a call. Keep gaps between calls under 30 minutes or
 pass `--idle-minutes`.
 
 `npm run demo` accepts `--engine`, `--llm`, `--max-price`, `--gpu`,
-`--community`, `--idle-minutes`, and `--yes`. GPU order considers stock as well as
-price. Use `--max-price` or `--gpu` to control cost. For a $1/hour cap, run
-`npm run demo -- --max-price 1`.
+`--community`, `--idle-minutes`, and `--yes`. The default engine, Drama, needs an
+80 GB GPU; Ming and Chatterbox fit on 48 GB, which costs less. GPU order considers
+stock as well as price. Use `--engine`, `--max-price` or `--gpu` to control cost.
+For example, `npm run demo -- --engine ming --max-price 1` uses Ming and pays at
+most $1 an hour.
 
 Ctrl+C terminates the pod, closes the tunnel and stops the Docker services.
 A dropped tunnel ends the demo. Wait for the `Hosted demo cleanup finished`
