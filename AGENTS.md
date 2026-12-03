@@ -40,10 +40,11 @@ at the root runs the frontend, the backend and the mock together (see
 "Local development" in `README.md`). To run the mock on its own, see "Run
 the mock" in `voice-pipeline/README.md`. To try the real pipeline, rent a GPU
 with `voice-pipeline/dev/pod.py` (guide: `voice-pipeline/dev/POD.md`; it
-costs money by the hour). `npm run demo` runs the app in Docker against the
-hosted Supabase project with the real pipeline on a rented GPU (see "Demo
-with the hosted Supabase and the real pipeline" in `README.md`). It rents a
-pod too, so run it only when the person you are working with asks.
+costs money by the hour). `npm run demo` runs the app and its backend tunnel
+in Docker against the hosted Supabase project, with the real pipeline on a
+rented GPU (see "Demo with the hosted Supabase and the real pipeline" in
+`README.md`). It rents a pod too, so run it only when the person you are
+working with asks.
 
 ## Ground rules
 
@@ -56,5 +57,5 @@ pod too, so run it only when the person you are working with asks.
 - AI-assisted code and docs carry a line saying so, per the course's AI
   policy (see existing files for the wording).
 
-AI-assisted documentation (written with Claude Code), cited per the CSC398
+AI-assisted documentation (written with Claude Code and Codex), cited per the CSC398
 AI policy.

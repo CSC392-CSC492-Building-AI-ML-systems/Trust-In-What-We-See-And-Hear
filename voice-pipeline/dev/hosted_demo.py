@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import shutil
 import signal
 import subprocess
 import sys
@@ -119,24 +118,27 @@ class Demo:
         self.secret = secrets.token_urlsafe(32)
         self.ws_url = ""
         self.compose_started = False
-        self.tunnel = tunnels.Tunnel("backend", int(self.backend_port))
+        self.tunnel = tunnels.Tunnel("backend")
         self.api = None
         self.name = f"{pod.pod_name()}-{secrets.token_hex(6)}"
         self.pod_id = None
         self.rental_attempted = False
         self.create_pending = False
 
-    def compose(self, *args: str, monitor_tunnel: bool = False) -> None:
+    def compose_env(self) -> dict[str, str]:
         # Shell Supabase settings would take precedence over --env-file.
         masked = (*HOSTED_KEYS, "RUNPOD_API_KEY")
         env = {key: value for key, value in os.environ.items() if key.upper() not in masked}
         env.update(BACKEND_PORT=self.backend_port, PIPELINE_WS_URL=self.ws_url,
                    PIPELINE_BACKEND_SECRET=self.secret)
+        return env
+
+    def compose(self, *args: str, monitor_tunnel: bool = False) -> None:
         command = [*COMPOSE, *args]
         process = None
         try:
             with self.interrupts.defer():
-                process = subprocess.Popen(command, cwd=self.root, env=env, **process_group())
+                process = subprocess.Popen(command, cwd=self.root, env=self.compose_env(), **process_group())
             while True:
                 if monitor_tunnel:
                     self.check_tunnel()
@@ -219,14 +221,19 @@ class Demo:
 
     def cleanup(self) -> bool:
         ok = self.cleanup_pod()
-        try:
-            self.tunnel.stop()
-        except OSError as e:
-            pod.say(f"Could not close the backend tunnel: {e}")
-            ok = False
-        if self.compose_started:
+        services = SERVICES if self.compose_started else ()
+        process = self.tunnel.process
+        if process is not None:
+            services += ("tunnel",)
             try:
-                self.compose("stop", *SERVICES)
+                if process.poll() is None:
+                    stop_compose(process)
+            except OSError as e:
+                pod.say(f"Could not close the backend tunnel: {e}")
+                ok = False
+        if services:
+            try:
+                self.compose("stop", *services)
             except (OSError, pod.PodError) as e:
                 pod.say(f"Could not stop the hosted Docker services: {e}")
                 ok = False
@@ -234,9 +241,6 @@ class Demo:
 
     def start(self) -> None:
         validate_env(self.root / ".env.hosted")
-        cloudflared = shutil.which("cloudflared")
-        if not cloudflared:
-            raise pod.PodError("cloudflared is required on PATH.")
         self.api = pod.RunPod(pod.load_key(False))
         if any(p.get("status") != "TERMINATED" for p in self.api.our_pods()):
             raise pod.PodError(f"A team pod already exists. Run {POD_CMD} stop when the team is done.")
@@ -245,9 +249,11 @@ class Demo:
 
         self.compose_started = True
         self.compose("up", "-d", "--build", "--force-recreate", *SERVICES)
-        pod.say(f"Opening a tunnel to the backend (localhost:{self.backend_port})...")
-        backend = self.tunnel.start(cloudflared, defer_interrupts=self.interrupts.defer,
-                                    **process_group())
+        self.compose("pull", "--quiet", "--policy", "missing", "tunnel")
+        pod.say("Opening a tunnel to the backend...")
+        command = [*COMPOSE, "up", "--no-deps", "--force-recreate", "--no-log-prefix", "--no-color", "tunnel"]
+        backend = self.tunnel.start(command, defer_interrupts=self.interrupts.defer,
+                                    cwd=self.root, env=self.compose_env(), **process_group())
         status = tunnels.answers(f"{backend}/health")
         if status != 200:
             raise pod.PodError(f"The backend did not answer HTTP 200 through the tunnel (got {status or 'nothing'}).")

@@ -20,6 +20,11 @@ services:
       PIPELINE_SUPABASE_URL: ""
     networks: !reset []
 
+  tunnel:
+    # Reaches the backend by service name on the project's default network.
+    image: cloudflare/cloudflared:2026.11.2
+    command: ["tunnel", "--no-autoupdate", "--url", "http://backend:8000"]
+
   pipeline:
     profiles: [mock]
 

@@ -1,6 +1,6 @@
 // A demo with the real voice pipeline: `npm run demo`. The frontend and backend run in Docker
 // against the team's hosted Supabase project (settings in .env.hosted), and the pipeline runs on a
-// rented RunPod GPU that reaches the backend through a Cloudflare tunnel.
+// rented RunPod GPU that reaches the backend through a Cloudflare tunnel in Docker.
 //
 // This script only checks what the demo needs on this machine, then hands over to
 // voice-pipeline/dev/hosted_demo.py, which runs the demo and cleans up. Options after `--` go to it
@@ -18,7 +18,6 @@ import {
   checkNode,
   checkPortsFree,
   fail,
-  has,
   loadRootEnv,
   port,
 } from "./lib.mjs";
@@ -35,9 +34,6 @@ if (!help) {
   await checkPortsFree({ frontend: "3000", BACKEND_PORT: backendPort },
     "If these are the demo's containers, run " +
       "`docker compose -p tiwwsah-hosted --env-file .env.hosted -f compose.yaml -f compose.hosted.yaml down`.");
-  if (!has("cloudflared", ["--version"])) {
-    fail("cloudflared is required on PATH (winget install Cloudflare.cloudflared or brew install cloudflared).");
-  }
   process.env.BACKEND_PORT = backendPort;
 }
 

@@ -25,6 +25,7 @@ AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI p
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from contextlib import nullcontext
 import http.server
 import queue
@@ -46,32 +47,42 @@ class TunnelError(Exception):
     pass
 
 
+def cloudflared_command(executable: str, port: int) -> list[str]:
+    return [executable, "tunnel", "--no-autoupdate", "--url", f"http://localhost:{port}"]
+
+
 def tunnel_address(lines, timeout: float = 60) -> str:
     """The public address cloudflared prints, from its output lines."""
     deadline = time.time() + timeout
+    recent = deque(maxlen=5)  # shown on failure: the reason is usually in the last lines
     for line in lines:
         found = ADDRESS.search(line)
         if found:
             return found.group(0)
+        if line.strip():
+            recent.append(line.rstrip())
         if time.time() > deadline:
             break
-    raise TunnelError("cloudflared did not print a tunnel address")
+    message = "cloudflared did not print a tunnel address"
+    if recent:
+        message += ". Its last output:\n  " + "\n  ".join(recent)
+    raise TunnelError(message)
 
 
 class Tunnel:
-    def __init__(self, name: str, port: int):
-        self.name, self.port = name, port
+    def __init__(self, name: str):
+        self.name = name
         self.process: subprocess.Popen | None = None
         self.address = ""
 
-    def start(self, cloudflared: str, *, defer_interrupts=nullcontext, **process_options) -> str:
+    def start(self, command: list[str], *, defer_interrupts=nullcontext, **process_options) -> str:
         with defer_interrupts():
             self.process = subprocess.Popen(
-                [cloudflared, "tunnel", "--no-autoupdate", "--url", f"http://localhost:{self.port}"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, bufsize=1,
+                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                encoding="utf-8", errors="replace",
                 **process_options)
         result = queue.Queue()
-        stream = self.process.stderr
+        stream = self.process.stdout
 
         def read_address():
             with stream:
@@ -79,7 +90,7 @@ class Tunnel:
                     result.put(tunnel_address(iter(stream.readline, "")))
                 except TunnelError as e:
                     result.put(e)
-                # Keep reading so cloudflared never blocks on a full pipe.
+                # Keep reading so the process never blocks on a full pipe.
                 for _ in stream:
                     pass
 
@@ -182,13 +193,15 @@ def main() -> None:
     if not cloudflared:
         sys.exit("cloudflared is not installed. macOS: brew install cloudflared; "
                  "Windows: winget install Cloudflare.cloudflared")
-    tunnels = [Tunnel("backend", args.backend_port)]
+    ports = {"backend": args.backend_port}
     if not args.no_supabase:
-        tunnels.append(Tunnel("voice links", voice_filter(args.supabase_port).server_address[1]))
+        ports["voice links"] = voice_filter(args.supabase_port).server_address[1]
+    tunnels = [Tunnel(name) for name in ports]
     try:
         for tunnel in tunnels:
-            print(f"Opening a tunnel to the {tunnel.name} (localhost:{tunnel.port})...", flush=True)
-            tunnel.start(cloudflared)
+            port = ports[tunnel.name]
+            print(f"Opening a tunnel to the {tunnel.name} (localhost:{port})...", flush=True)
+            tunnel.start(cloudflared_command(cloudflared, port))
         backend = tunnels[0].address
         status = answers(f"{backend}/health")
         if status != 200:

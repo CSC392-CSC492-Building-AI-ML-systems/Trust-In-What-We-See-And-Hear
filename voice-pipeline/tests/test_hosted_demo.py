@@ -12,6 +12,9 @@ from types import SimpleNamespace
 import pytest
 
 BACKEND = "https://backend.example.test"
+PULL = ("pull", "--quiet", "--policy", "missing", "tunnel")
+TUNNEL_UP = ("up", "--no-deps", "--force-recreate", "--no-log-prefix", "--no-color", "tunnel")
+STOP_SERVICES = ("stop", "frontend", "backend", "tunnel")
 SETTINGS = """# Dummy hosted settings
 SUPABASE_URL = 'https://supabase.example.test' # comment
 
@@ -59,8 +62,9 @@ def session(hosted, tmp_path, monkeypatch):
     key.with_suffix(".pub").write_text("ssh-ed25519 AAAA test")
     monkeypatch.setenv("BACKEND_PORT", "8002")
     monkeypatch.setenv("SUPABASE_URL", "https://wrong.example.test")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "wrong-public")
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "wrong-private")
     monkeypatch.setenv("RUNPOD_API_KEY", "dummy-runpod-key")
-    monkeypatch.setattr(hosted.shutil, "which", lambda _: "cloudflared")
     monkeypatch.setattr(hosted.pod, "load_key", lambda _: "dummy-key")
     monkeypatch.setattr(hosted.pod, "ssh_key", lambda: key)
     monkeypatch.setattr(hosted.pod, "candidates", lambda *_: [
@@ -96,21 +100,21 @@ def session(hosted, tmp_path, monkeypatch):
         process = None
         alive = True
 
-        def __init__(self, name, port):
-            assert (name, port) == ("backend", 8002)
+        def __init__(self, name):
+            assert name == "backend"
 
-        def start(self, executable, *, defer_interrupts, **_):
-            assert executable == "cloudflared"
-            events.append("open tunnel")
+        def start(self, command, *, defer_interrupts, cwd, env, **options):
+            assert command == [*hosted.COMPOSE, *TUNNEL_UP]
+            assert defer_interrupts == demo.interrupts.defer
+            assert cwd == tmp_path
+            assert env == pull_env
+            assert options == hosted.process_group()
+            events.append(TUNNEL_UP)
             self.process = self
             return BACKEND
 
         def poll(self):
             return None if self.alive else 1
-
-        def stop(self):
-            if self.process is not None:
-                events.append("close tunnel")
 
     class FakeRemote:
         def run(self, command, timeout=120):
@@ -128,6 +132,8 @@ def session(hosted, tmp_path, monkeypatch):
     monkeypatch.setattr(hosted.tunnels, "Tunnel", FakeTunnel)
     monkeypatch.setattr(hosted.tunnels, "answers", lambda url: 200 if url == f"{BACKEND}/health" else 404)
 
+    pull_env = {}
+
     class FakeCompose:
         def __init__(self, command, cwd, env, **_):
             assert command[:len(hosted.COMPOSE)] == hosted.COMPOSE
@@ -136,6 +142,10 @@ def session(hosted, tmp_path, monkeypatch):
             assert not set((*hosted.HOSTED_KEYS, "RUNPOD_API_KEY")) & env.keys()
             self.args = tuple(command[len(hosted.COMPOSE):])
             events.append(self.args)
+            if self.args[0] == "pull":
+                assert env["PIPELINE_WS_URL"] == ""
+                assert env["PIPELINE_BACKEND_SECRET"] == demo.secret
+                pull_env.update(env)
             if self.args[0] == "up":
                 ready_url = "wss://rented-8001.proxy.runpod.net"
                 assert env["PIPELINE_WS_URL"] == ("" if "--build" in self.args else ready_url)
@@ -147,6 +157,16 @@ def session(hosted, tmp_path, monkeypatch):
     monkeypatch.setattr(hosted, "subprocess", SimpleNamespace(
         Popen=FakeCompose, CREATE_NEW_PROCESS_GROUP=1, SubprocessError=RuntimeError))
     demo = hosted.Demo(tmp_path, hosted.parse_args([]))
+
+    def stop_compose(process):
+        if process is demo.tunnel.process:
+            events.append("stop tunnel process")
+            demo.tunnel.alive = False
+        else:
+            assert "--watch" in process.args
+            events.append("stop watch")
+
+    monkeypatch.setattr(hosted, "stop_compose", stop_compose)
     return SimpleNamespace(demo=demo, api=api, remote=remote, events=events, compose=FakeCompose)
 
 
@@ -168,14 +188,38 @@ def test_runs_and_cleans_up_the_recorded_pod(session, capsys):
     assert body["env"]["IDLE_MINUTES"] == "30"
     assert session.events == [
         "list pods", ("up", "-d", "--build", "--force-recreate", "frontend", "backend"),
-        "open tunnel", "Start a pod?", "rent", "launch", "follow",
+        PULL, TUNNEL_UP, "Start a pod?", "rent", "launch", "follow",
         ("up", "-d", "--no-deps", "backend"), ("up", "--watch", "frontend", "backend"),
-        "terminate", "close tunnel", ("stop", "frontend", "backend"),
+        "terminate", "stop tunnel process", STOP_SERVICES,
     ]
     output = capsys.readouterr().out
     assert "Demo ready at http://localhost:3000" in output
     assert session.demo.secret not in output
     assert output.splitlines()[-1] == "Hosted demo cleanup finished."
+
+
+def test_stops_the_tunnel_if_start_fails_before_an_address(session, hosted, monkeypatch, capsys):
+    start = session.demo.tunnel.start
+
+    def fail_after_launch(*args, **kwargs):
+        start(*args, **kwargs)
+        raise hosted.tunnels.TunnelError("No tunnel address")
+
+    monkeypatch.setattr(session.demo.tunnel, "start", fail_after_launch)
+    assert session.demo.run() == 1
+    assert session.events[-3:] == [TUNNEL_UP, "stop tunnel process", STOP_SERVICES]
+    assert "rent" not in session.events
+    assert "Error: No tunnel address" in capsys.readouterr().out
+
+
+def test_a_failed_pull_stops_the_app_and_opens_no_tunnel(session, monkeypatch, capsys):
+    real_poll = session.compose.poll
+    monkeypatch.setattr(session.compose, "poll",
+                        lambda self: 1 if self.args == PULL else real_poll(self))
+    assert session.demo.run() == 1
+    assert session.events[-2:] == [PULL, ("stop", "frontend", "backend")]
+    assert TUNNEL_UP not in session.events and "rent" not in session.events
+    assert "Docker Compose pull exited with code 1" in capsys.readouterr().out
 
 
 def test_passes_parsed_rental_options_to_create_pod(hosted, session, monkeypatch):
@@ -220,7 +264,7 @@ def test_recovers_the_pod_by_name_if_the_reply_is_lost(session, hosted, monkeypa
     assert session.demo.run() == 1
     assert session.demo.pod_id == "rented"
     assert sleeps == [5]
-    assert session.events[-3:] == ["terminate", "close tunnel", ("stop", "frontend", "backend")]
+    assert session.events[-3:] == ["terminate", "stop tunnel process", STOP_SERVICES]
 
 
 def test_lost_reply_waits_a_minute_for_a_pod_to_appear(session, hosted, monkeypatch):
@@ -249,7 +293,7 @@ def test_cleanup_warns_when_no_pod_appears_after_a_lost_reply(session, monkeypat
     assert f"RunPod may still have created {session.demo.name}" in output
     assert "pod.py status in a minute" in output
     assert "pod.py stop" in output and "https://www.console.runpod.io/pods" in output
-    assert session.events == ["close tunnel", ("stop", "frontend", "backend")]
+    assert session.events == ["stop tunnel process", STOP_SERVICES]
 
 
 @pytest.mark.parametrize(("status", "tunnel_lost"), [(401, False), (402, False), (429, False), (402, True)])
@@ -266,7 +310,8 @@ def test_does_not_poll_after_a_clear_refusal(session, hosted, monkeypatch, capsy
     assert session.events.count("list pods") == 1
     assert "terminate" not in session.events
     assert (hosted.TUNNEL_LOST in capsys.readouterr().out) == tunnel_lost
-    assert session.events[-2:] == ["close tunnel", ("stop", "frontend", "backend")]
+    assert ("stop tunnel process" in session.events) == (not tunnel_lost)
+    assert session.events[-1] == STOP_SERVICES
 
 
 def test_defers_interrupt_during_rental_and_ignores_another_during_cleanup(session, monkeypatch):
@@ -282,7 +327,7 @@ def test_defers_interrupt_during_rental_and_ignores_another_during_cleanup(sessi
     assert signal.getsignal(signal.SIGINT) == handler
     assert session.demo.pod_id == "rented"
     assert "launch" not in session.events
-    assert session.events[-3:] == ["terminate", "close tunnel", ("stop", "frontend", "backend")]
+    assert session.events[-3:] == ["terminate", "stop tunnel process", STOP_SERVICES]
 
 
 @pytest.mark.parametrize("phase", ["follow", "watch"])
@@ -305,11 +350,10 @@ def test_lost_tunnel_stops_the_demo(session, hosted, monkeypatch, capsys, phase)
             return 0
 
         monkeypatch.setattr(session.compose, "poll", lose_during_watch)
-        monkeypatch.setattr(hosted, "stop_compose", lambda _: session.events.append("stop watch"))
     assert session.demo.run() == 1
     assert "The pod can no longer reach the backend. Start the demo again." in capsys.readouterr().out
     assert ("stop watch" in session.events) == (phase == "watch")
-    assert session.events[-3:] == ["terminate", "close tunnel", ("stop", "frontend", "backend")]
+    assert session.events[-2:] == ["terminate", STOP_SERVICES]
 
 
 def test_reports_unconfirmed_termination_and_finishes_cleanup(session, hosted, monkeypatch, capsys):
@@ -319,4 +363,4 @@ def test_reports_unconfirmed_termination_and_finishes_cleanup(session, hosted, m
     assert "Could not confirm termination of rented" in output
     assert "pod.py stop" in output and "https://www.console.runpod.io/pods" in output
     assert output.splitlines()[-1] == "Hosted demo cleanup finished with errors. See above."
-    assert session.events[-2:] == ["close tunnel", ("stop", "frontend", "backend")]
+    assert session.events[-2:] == ["stop tunnel process", STOP_SERVICES]

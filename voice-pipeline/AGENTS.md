@@ -20,8 +20,8 @@ apart from the backend API because it needs a GPU.
 - `dev/`: development tools only, not part of the product: `pod.py` rents a
   RunPod GPU and runs the pipeline there for test calls, with a browser
   test page. Guide: `dev/POD.md`. `hosted_demo.py` runs `npm run demo`: the
-  app in Docker with the hosted Supabase, a pod like `pod.py`'s, and a
-  tunnel between them. It uses `pod.py` and `tunnels.py` as libraries.
+  app and its backend tunnel in Docker with the hosted Supabase, and a
+  pod like `pod.py`'s. It uses `pod.py` and `tunnels.py` as libraries.
 - `tests/`: run without a GPU, using fake models behind the same boundaries.
 
 ## Run the tests

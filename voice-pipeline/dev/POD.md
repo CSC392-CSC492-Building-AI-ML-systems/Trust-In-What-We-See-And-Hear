@@ -63,8 +63,8 @@ page, or else the `--voice` file of whoever started the pod.
 ## With the backend
 
 For the team's hosted Supabase project, [`npm run demo`](../../README.md#demo-with-the-hosted-supabase-and-the-real-pipeline)
-sets up Docker, the backend tunnel and the pod together. Plain `npm run docker`
-uses the mock pipeline.
+runs the app and the backend tunnel in Docker and starts the pod. Plain
+`npm run docker` uses the mock pipeline.
 
 `start --backend` runs the pod the way the app will use it. A call goes:
 
