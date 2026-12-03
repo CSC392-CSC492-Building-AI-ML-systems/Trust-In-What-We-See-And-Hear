@@ -225,18 +225,18 @@ def test_a_failed_pull_stops_the_app_and_opens_no_tunnel(session, monkeypatch, c
 def test_passes_parsed_rental_options_to_create_pod(hosted, session, monkeypatch):
     session.demo.rental_args = hosted.parse_args([
         "--max-price", "1", "--gpu", "A40", "--community", "--engine", "chatterbox",
-        "--llm", "example/model", "--idle-minutes", "60",
+        "--llm", "example/model", "--idle-minutes", "60", "--yes",
     ])
     create_pod = hosted.pod.create_pod
 
     def check_options(api, args, *rest, **kwargs):
         assert vars(args) == dict(max_price=1.0, gpu="A40", community=True, engine="chatterbox",
-                                  llm="example/model", idle_minutes=60, yes=False)
+                                  llm="example/model", idle_minutes=60, yes=True)
         return create_pod(api, args, *rest, **kwargs)
 
     monkeypatch.setattr(hosted.pod, "create_pod", check_options)
     assert session.demo.run() == 0
-    assert "Start a pod?" in session.events
+    assert "Start a pod?" not in session.events and "rent" in session.events
     assert session.api.body["env"]["IDLE_MINUTES"] == "60"
 
 

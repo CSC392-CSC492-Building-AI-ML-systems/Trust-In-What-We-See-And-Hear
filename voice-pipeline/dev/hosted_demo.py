@@ -313,7 +313,7 @@ class Demo:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     pod.add_rental_options(parser)
-    parser.set_defaults(yes=False)
+    parser.add_argument("--yes", action="store_true", help="rent the pod without asking first")
     return parser.parse_args(argv)
 
 

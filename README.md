@@ -200,13 +200,13 @@ npm run demo
 The frontend runs on port 3000. The backend uses `BACKEND_PORT` from the root
 `.env` (default 8000), and the GPU pod reaches it through a Cloudflare quick
 tunnel running in Docker. The command asks you to confirm the hourly GPU
-price before renting. Billing starts at rental. Start about 25 minutes before
+price before renting (`--yes` skips the question). Billing starts at rental. Start about 25 minutes before
 the demo to allow for setup. Once setup has started, the pod stops itself
 after 30 minutes without a call. Keep gaps between calls under 30 minutes or
 pass `--idle-minutes`.
 
 `npm run demo` accepts `--engine`, `--llm`, `--max-price`, `--gpu`,
-`--community`, and `--idle-minutes`. GPU order considers stock as well as
+`--community`, `--idle-minutes`, and `--yes`. GPU order considers stock as well as
 price. Use `--max-price` or `--gpu` to control cost. For a $1/hour cap, run
 `npm run demo -- --max-price 1`.
 
