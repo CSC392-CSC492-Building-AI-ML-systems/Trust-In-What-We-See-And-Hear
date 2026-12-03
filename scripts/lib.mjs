@@ -233,11 +233,29 @@ export function supabaseStatus(cli) {
   return status;
 }
 
+/**
+ * Fail unless `docker info` reaches a running engine. A missing `docker` command and an engine that
+ * cannot be reached get different messages, and the second shows Docker's own error, which names
+ * the socket or context it tried.
+ */
 export function checkDocker() {
-  if (!has("docker", ["info"])) {
+  const result = spawnSync("docker", ["info"], {
+    stdio: ["ignore", "ignore", "pipe"],
+    encoding: "utf8",
+  });
+  if (result.error?.code === "ENOENT") {
     fail(
-      "Docker is not running (the local Supabase stack runs in Docker). " +
-        "Start Docker Desktop, or the Docker daemon, and try again.",
+      "`docker` was not found on this terminal's PATH. Install Docker Desktop, or if it is " +
+        "installed, see \"`docker` was not found\" under Troubleshooting in README.md.",
+    );
+  }
+  if (result.error || result.status !== 0) {
+    const detail = (result.stderr || result.error?.message || "").trim();
+    if (detail) console.error(`\n${detail}`);
+    fail(
+      "Docker is not running, or this terminal cannot reach it (`docker info` failed; its error " +
+        "is above). Start Docker Desktop, or the Docker daemon, and try again. If it is running, " +
+        "see \"Docker is not running\" under Troubleshooting in README.md.",
     );
   }
 }

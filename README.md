@@ -197,7 +197,15 @@ the frontend at the new backend port. A frontend you start on its own reads the 
   from before `npm run setup` existed. `npm run dev` warns about this when it starts. Delete the
   file and run `npm run setup` again.
 - **"Docker is not running"**: start Docker Desktop, or the Docker daemon on Linux, and run the
-  command again.
+  command again. If Docker Desktop is running, wait until its window says the engine is running,
+  and accept any license or setup screen it shows. Docker's own error, printed just above, says
+  which socket or context it tried. `docker context use desktop-linux` (on macOS or Linux) and
+  unsetting `DOCKER_HOST` point the CLI back at Docker Desktop.
+- **"`docker` was not found"**: this terminal's `PATH` has no `docker`, even if another terminal
+  finds it. A terminal reads `PATH` only when it opens, so quit the terminal app, or the editor it
+  runs in, and reopen it after installing Docker. On macOS, closing the window is not enough: use
+  Cmd+Q. If it is still missing, set Docker Desktop's Settings → Advanced to "System", or add
+  `export PATH="$HOME/.docker/bin:$PATH"` to `~/.zprofile`.
 
 ## Demo with the hosted Supabase and the real pipeline
 
