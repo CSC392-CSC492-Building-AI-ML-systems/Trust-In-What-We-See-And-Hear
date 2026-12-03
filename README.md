@@ -218,4 +218,4 @@ Ctrl+C terminates the pod, closes the tunnel and stops the Docker services.
 A dropped tunnel ends the demo. Wait for the `Hosted demo cleanup finished`
 message before closing the window, even if the prompt has already returned.
 
-AI-assisted documentation (written with Codex), cited per the CSC398 AI policy.
+The demo section above is AI-assisted documentation (written with Codex and Claude Code), cited per the CSC398 AI policy.

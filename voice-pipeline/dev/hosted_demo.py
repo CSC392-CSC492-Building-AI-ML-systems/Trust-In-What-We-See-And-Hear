@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the Docker demo with hosted Supabase and a real voice pipeline.
 
-AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+AI-assisted code (written with Codex and Claude Code), cited per the CSC398 AI policy.
 """
 
 from __future__ import annotations

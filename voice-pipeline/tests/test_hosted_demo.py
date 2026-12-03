@@ -1,6 +1,6 @@
 """Hosted demo lifecycle tests with no network or rented GPU.
 
-AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+AI-assisted code (written with Codex and Claude Code), cited per the CSC398 AI policy.
 """
 
 import errno
