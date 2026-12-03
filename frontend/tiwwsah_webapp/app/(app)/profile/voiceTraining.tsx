@@ -1,13 +1,13 @@
 // AI-assisted code (written with Codex), cited per the CSC398 AI policy.
 // AI-assisted changes (written with Claude Code), cited per the CSC398 AI policy.
-// AI-assisted code (written with ChatGPT), cited per the CSC398 AI policy.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getVoice, issueVoiceScript, uploadVoiceSample, type VoiceScript } from "../../../lib/voice-api";
-import {apiFetch} from "../../../lib/api-fetch";
 
 type RecordingStatus =
     | "idle"
+    | "loading-script"
+    | "starting"
     | "recording"
     | "paused"
     | "ready"
@@ -15,16 +15,11 @@ type RecordingStatus =
     | "uploaded"
     | "error";
 
-
 const MINUTE = 60_000;
 const MAX_DURATION = 60;
 const MIN_DURATION = 10;
 const SCRIPT_REQUEST_FAILED = "Could not get a voice script. Please try again later.";
 const UPLOAD_FAILED = "Could not finish uploading your recording. Please try again later.";
-
-// -------------------------------------
-// Script function
-// -------------------------------------
 
 function scriptMinutesLeft(script: VoiceScript) {
     return Math.max(0, Math.ceil((Date.parse(script.expires_at) - Date.now()) / MINUTE));
@@ -33,7 +28,6 @@ function scriptMinutesLeft(script: VoiceScript) {
 async function requestVoiceScript(): Promise<VoiceScript | string> {
     const { data, error } = await issueVoiceScript();
     if (!error) return data;
-
 
     switch (error.code) {
         case "too_many_voice_scripts":
@@ -48,10 +42,6 @@ async function requestVoiceScript(): Promise<VoiceScript | string> {
             return SCRIPT_REQUEST_FAILED;
     }
 }
-
-// -------------------------------------
-// Backend upload function
-// -------------------------------------
 
 function uploadErrorMessage(status: number, code: string | undefined) {
     switch (code) {
@@ -79,7 +69,6 @@ function uploadErrorMessage(status: number, code: string | undefined) {
             return "Audio processing is temporarily unavailable. Please try again shortly.";
     }
 
-
     switch (status) {
         case 400:
         case 422:
@@ -93,7 +82,6 @@ function uploadErrorMessage(status: number, code: string | undefined) {
     }
 }
 
-
 async function getVoiceStatus() {
     const { data: voice, error } = await getVoice();
     if (error) {
@@ -102,7 +90,6 @@ async function getVoiceStatus() {
         }
         throw new Error("Unable to load voice status");
     }
-
 
     switch (voice.status) {
         case "ready":
@@ -156,12 +143,10 @@ export default function VoiceRecorder() {
         }
     }
 
-
     function releaseMicrophone() {
         streamRef.current?.getTracks().forEach(track => track.stop());
         streamRef.current = null;
     }
-
 
     function clearAudioUrl() {
         if (audioUrlRef.current) {
@@ -169,26 +154,21 @@ export default function VoiceRecorder() {
             audioUrlRef.current = null;
         }
 
-
         setAudioUrl(null);
     }
-
 
     const refreshVoiceStatus = useCallback(async () => {
         const request = ++statusRequestRef.current;
         const message = await getVoiceStatus().catch(() => "Could not check your voice status. Please try again later.");
-
 
         if (mountedRef.current && statusRequestRef.current === request) {
             setVoiceStatus(message);
         }
     }, []);
 
-
     useEffect(() => {
         mountedRef.current = true;
         void refreshVoiceStatus();
-
 
         return () => {
             mountedRef.current = false;
@@ -201,15 +181,12 @@ export default function VoiceRecorder() {
         };
     }, [refreshVoiceStatus]);
 
-
     useEffect(() => {
         if (!script) return;
-
 
         const timer = setInterval(() => {
             setScriptMinutes(scriptMinutesLeft(script));
         }, 15_000);
-
 
         return () => clearInterval(timer);
     }, [script]);
@@ -241,7 +218,6 @@ export default function VoiceRecorder() {
         if (busyRef.current) return;
         busyRef.current = true;
 
-
         try {
             setError("");
             clearAudioUrl();
@@ -249,12 +225,10 @@ export default function VoiceRecorder() {
             setRetryUpload(false);
             setRecordingRejected(false);
 
-
             audioBlobRef.current = null;
             chunksRef.current = [];
             durationRef.current = 0;
             setDuration(0);
-
 
             if (!navigator.mediaDevices?.getUserMedia) {
                 setError("Your browser does not support microphone recording.");
@@ -262,13 +236,11 @@ export default function VoiceRecorder() {
                 return;
             }
 
-
             if (!script || scriptMinutesLeft(script) === 0) {
                 setScript(null);
                 setStatus("loading-script");
                 const nextScript = await requestVoiceScript().catch(() => SCRIPT_REQUEST_FAILED);
                 if (!mountedRef.current) return;
-
 
                 if (typeof nextScript === "string") {
                     setError(nextScript);
@@ -276,11 +248,9 @@ export default function VoiceRecorder() {
                     return;
                 }
 
-
                 setScript(nextScript);
                 setScriptMinutes(scriptMinutesLeft(nextScript));
             }
-
 
             setStatus("starting");
             const stream =
@@ -292,15 +262,12 @@ export default function VoiceRecorder() {
                     },
                 });
 
-
             if (!mountedRef.current) {
                 stream.getTracks().forEach(track => track.stop());
                 return;
             }
 
-
             streamRef.current = stream;
-
 
             const supportedTypes = [
                 "audio/webm;codecs=opus",
@@ -308,19 +275,15 @@ export default function VoiceRecorder() {
                 "audio/webm",
             ];
 
-
             const mimeType = supportedTypes.find(type =>
                 MediaRecorder.isTypeSupported(type)
             );
-
 
             const recorder = mimeType
                 ? new MediaRecorder(stream, { mimeType })
                 : new MediaRecorder(stream);
 
-
             recorderRef.current = recorder;
-
 
             recorder.ondataavailable = event => {
                 if (recorderRef.current === recorder && event.data.size > 0) {
@@ -328,30 +291,24 @@ export default function VoiceRecorder() {
                 }
             };
 
-
             recorder.onstop = () => {
                 if (recorderRef.current !== recorder) return;
                 recorderRef.current = null;
                 stopTimer();
 
-
                 const blob = new Blob(chunksRef.current, {
                     type: recorder.mimeType,
                 });
 
-
                 audioBlobRef.current = blob;
-
 
                 const url = URL.createObjectURL(blob);
                 audioUrlRef.current = url;
                 setAudioUrl(url);
 
-
                 releaseMicrophone();
                 setStatus("ready");
             };
-
 
             recorder.onerror = () => {
                 if (recorderRef.current !== recorder) return;
@@ -362,19 +319,14 @@ export default function VoiceRecorder() {
                 setStatus("error");
             };
 
-
             recorder.start(1000);
-
 
             setStatus("recording");
             startTimer();
 
-
-        }
-        catch (err) {
+        } catch (err) {
             releaseMicrophone();
             setStatus("error");
-
 
             const name = err instanceof Error || err instanceof DOMException ? err.name : "";
             switch (name) {
@@ -388,8 +340,7 @@ export default function VoiceRecorder() {
                 default:
                     setError("Could not start recording in this browser.");
             }
-        }
-        finally {
+        } finally {
             busyRef.current = false;
         }
     }
@@ -439,27 +390,22 @@ export default function VoiceRecorder() {
     async function handleUpload() {
         if (busyRef.current || status !== "ready" || !ownerConsent || !script || recordingRejected) return;
 
-
         const blob = audioBlobRef.current;
         if (!blob || durationRef.current < MIN_DURATION) return;
-
 
         busyRef.current = true;
         setStatus("uploading");
         setError("");
         setRetryUpload(false);
 
-
         let uploaded = false;
         try {
             const { error } = await uploadVoiceSample(blob, script.id, ownerConsent);
-
 
             if (!error) {
                 uploaded = true;
                 return;
             }
-
 
             const { status: responseStatus, code } = error;
             if (code === "script_mismatch" || code === "script_unusable" ||
@@ -471,7 +417,6 @@ export default function VoiceRecorder() {
                 code === "audio_too_quiet" || responseStatus === 415) {
                 setRecordingRejected(true);
             }
-
 
             setRetryUpload(responseStatus >= 500 || code === "upload_in_progress");
             setError(uploadErrorMessage(responseStatus, code));
@@ -495,14 +440,12 @@ export default function VoiceRecorder() {
     return (
         <section>
 
-
             <div className="mb-6">
                 <h2 className="text-2xl font-bold text-gray-900">
                     Voice Recording
                 </h2>
                 <p role="status" className="mt-2 text-sm text-gray-500">{voiceStatus}</p>
             </div>
-
 
             <div>
                 <b>Rules and Requirements:</b>
@@ -514,7 +457,6 @@ export default function VoiceRecorder() {
                 </ul>
             </div>
 
-
             {script && (
                 <div className="voice_script" aria-live="polite">
                     <h3 className="eyebrow">Read this script aloud</h3>
@@ -525,12 +467,9 @@ export default function VoiceRecorder() {
                 </div>
             )}
 
-
             {/* Timer */}
 
-
             <div className="mb-6 rounded-xl bg-gray-50 p-6 text-center">
-
 
                 <p role="status" className="mt-2 text-sm text-gray-500">
                     {status === "loading-script" && "Getting your script..."}
@@ -544,7 +483,6 @@ export default function VoiceRecorder() {
                     {status === "error" && "Recording error"}
                 </p>
 
-
                 <div className="voice_progress">
                     <div
                         className="voice_progress_bar"
@@ -554,18 +492,14 @@ export default function VoiceRecorder() {
                     />
                 </div>
 
-
                 <p className="mt-2 text-xs text-gray-400">
                     Minimum 10 seconds · Maximum 60 seconds
                 </p>
             </div>
 
-
             {/* Recording controls */}
 
-
             <div className="voice_controls">
-
 
                 {(status === "idle" || status === "error") && (
                     <button
@@ -576,7 +510,6 @@ export default function VoiceRecorder() {
                     </button>
                 )}
 
-
                 {status === "recording" && (
                     <>
                         <button
@@ -585,7 +518,6 @@ export default function VoiceRecorder() {
                         >
                             Pause
                         </button>
-
 
                         <button
                             onClick={stopRecording}
@@ -596,7 +528,6 @@ export default function VoiceRecorder() {
                     </>
                 )}
 
-
                 {status === "paused" && (
                     <>
                         <button
@@ -605,7 +536,6 @@ export default function VoiceRecorder() {
                         >
                             Resume
                         </button>
-
 
                         <button
                             onClick={stopRecording}
@@ -616,19 +546,15 @@ export default function VoiceRecorder() {
                     </>
                 )}
 
-
             </div>
 
-
             {/* Playback */}
-
 
             {audioUrl && (
                 <div className="mt-6">
                     <h3 className="mb-3 font-semibold text-gray-800">
                         Listen to your recording
                     </h3>
-
 
                     <audio
                         controls
@@ -638,9 +564,7 @@ export default function VoiceRecorder() {
                 </div>
             )}
 
-
             {/* Upload and retry */}
-
 
             {(status === "ready" || status === "uploading") && (
                 <div className="voice_actions">
@@ -654,13 +578,12 @@ export default function VoiceRecorder() {
                                     onChange={event => setOwnerConsent(event.target.checked)}
                                 />
                                 <span>
-                                   This is my own voice, and I agree to let the app clone it for simulated scam calls.
-                                   The app sends my prepared recording to its GPU service to check that I read the script.
-                                   If it passes, the app stores the recording so it can be used in simulations I consent to.
-                                   I can replace or delete my recording in the app.
-                               </span>
+                                    This is my own voice, and I agree to let the app clone it for simulated scam calls.
+                                    The app sends my prepared recording to its GPU service to check that I read the script.
+                                    If it passes, the app stores the recording so it can be used in simulations I consent to.
+                                    I can replace or delete my recording in the app.
+                                </span>
                             </label>
-
 
                             <button
                                 onClick={handleUpload}
@@ -672,7 +595,6 @@ export default function VoiceRecorder() {
                         </>
                     )}
 
-
                     <button
                         onClick={startRecording}
                         disabled={status === "uploading"}
@@ -681,17 +603,14 @@ export default function VoiceRecorder() {
                         Record Again
                     </button>
 
-
                 </div>
             )}
-
 
             {status === "uploaded" && (
                 <div className="mt-6">
                     <p className="voice_notice voice_success">
                         Your recording passed the script check and was saved.
                     </p>
-
 
                     <button
                         onClick={startRecording}
@@ -702,9 +621,7 @@ export default function VoiceRecorder() {
                 </div>
             )}
 
-
             {/* Feedback */}
-
 
             {error && (
                 <p role="alert" className="voice_notice voice_error">
@@ -712,9 +629,7 @@ export default function VoiceRecorder() {
                 </p>
             )}
 
-
         </section>
     );
 }
-
 

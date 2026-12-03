@@ -4,6 +4,7 @@ They take the pipeline's shared secret instead of a user's token, and never
 appear in a user's flow. See service.py for a call's life.
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 import hmac
@@ -32,7 +33,8 @@ from app.modules.calls.service import (
     hash_claim_token,
     pipeline_secret,
 )
-from app.modules.consents.service import DATABASE_NOW, USABLE_VOICE_STATUSES
+from app.modules.consents.service import DATABASE_NOW
+from app.modules.voices.status import VOICE_APPROVAL_COLUMNS, effective_status
 
 logger = logging.getLogger(__name__)
 
@@ -222,17 +224,12 @@ async def _voice_url(
 ) -> str | None:
     """A signed link to the persona's sample, or None for the default voice.
 
-    None when the persona has no usable voice: never recorded, still
-    uploading, failed or deleted.
+    None when the persona has no ready sample approved by the real pipeline.
     """
     voices = await supabase_db.select(
-        "voices", {"user_id": f"eq.{persona_id}"}, "status,sample_storage_path"
+        "voices", {"user_id": f"eq.{persona_id}"}, VOICE_APPROVAL_COLUMNS
     )
-    if (
-        not voices
-        or voices[0]["status"] not in USABLE_VOICE_STATUSES
-        or not voices[0]["sample_storage_path"]
-    ):
+    if not voices or effective_status(voices[0], allow_mock=False) != "ready":
         return None
     link = await storage.signed_url(
         settings.voice_samples_bucket,

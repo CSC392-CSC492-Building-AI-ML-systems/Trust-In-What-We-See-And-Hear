@@ -1,10 +1,12 @@
 """Response models for the voice endpoints.
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -16,9 +18,9 @@ class VoiceResponse(BaseModel):
 
     status: VoiceStatus = Field(
         description=(
-            "`ready`: friends can use it in calls. The voice engines clone from the "
-            "reference sample without per-user training, so an accepted upload is "
-            "`ready` at once. `failed`: see `error_message` and upload a new sample. "
+            "`ready`: the sample passed its script check and needs no per-user training. "
+            "Calls only use samples approved by the real pipeline. "
+            "`failed`: see `error_message` and upload a new sample. "
             "`uploaded` and `training` are reserved for the voice pipeline, in case "
             "it ever needs to process a sample first; they are not used yet."
         )
@@ -29,3 +31,9 @@ class VoiceResponse(BaseModel):
         description="When the user confirmed the voice is theirs and agreed to it being cloned."
     )
     updated_at: datetime
+
+
+class VoiceScriptResponse(BaseModel):
+    id: UUID
+    text: str
+    expires_at: datetime

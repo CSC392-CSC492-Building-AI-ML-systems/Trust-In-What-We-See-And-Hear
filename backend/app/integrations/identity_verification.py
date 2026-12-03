@@ -4,6 +4,11 @@ The backend creates a verification session for a user, and the user completes
 it on Didit's hosted page (ID document, liveness and face match). The backend
 then asks Didit for the session's status (`session_status`).
 
+Each session carries the name the user signed up with (`expected_details`).
+Didit compares it with the name on the ID and, on a mismatch, raises
+FULL_NAME_MISMATCH_WITH_PROVIDED, which the workflow is set to decline
+(app/modules/verification/README.md, "Setting up Didit").
+
 Only a session's status is read from Didit. Its decision also holds the
 person's name, date of birth, document number and images, which this code
 never reads, stores or logs.
@@ -44,6 +49,14 @@ class VerificationSession:
     status: str  # one of STATUSES
 
 
+@dataclass(frozen=True)
+class ExpectedName:
+    """The name the ID must show: the profile's, as given at sign-up."""
+
+    first_name: str
+    last_name: str
+
+
 def normalize_status(value: Any) -> str | None:
     """Didit's status as stored here, or None if it is not a known status.
 
@@ -65,16 +78,26 @@ class DiditClient:
         self._client = client
 
     async def create_session(
-        self, workflow_id: str, vendor_data: str, callback: str | None
+        self,
+        workflow_id: str,
+        vendor_data: str,
+        callback: str | None,
+        expected_name: ExpectedName | None = None,
     ) -> VerificationSession:
         """Start a session for one user (`vendor_data` is our user ID).
 
+        With `expected_name`, Didit checks the name on the ID against it.
         Didit returns the user's unfinished session for this workflow, if there
         is one, instead of starting another.
         """
         body: dict[str, Any] = {"workflow_id": workflow_id, "vendor_data": vendor_data}
         if callback:
             body["callback"] = callback
+        if expected_name is not None:
+            body["expected_details"] = {
+                "first_name": expected_name.first_name,
+                "last_name": expected_name.last_name,
+            }
         data = await self._request("POST", "/session/", json=body)
         session_id, url = data.get("session_id"), data.get("url")
         session_status = normalize_status(data.get("status"))

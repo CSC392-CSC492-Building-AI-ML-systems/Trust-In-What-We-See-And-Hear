@@ -449,7 +449,8 @@ the page's flow are in `backend/app/modules/verification/README.md`):
 
 - `username`: 3–30 lowercase letters, numbers or underscores. Lowercase what the user types.
 - The first and last name are **not** sent. The backend takes them from the user's Supabase
-  metadata (`user_metadata.first_name` and `user_metadata.last_name`, set at sign-up), removes
+  metadata (`user_metadata.display_name.first_name` and `.last_name`, set at sign-up, or else
+  `user_metadata.first_name` and `.last_name`), removes
   surrounding spaces and requires 1–50 characters each.
 - `accept_privacy_policy`: must be `true`; this is the checkbox on `/onboarding/privacy`.
 - `answers`: stored as sent, at most 10,000 bytes as JSON. The question set is still **TBD**.

@@ -1,10 +1,14 @@
 """Tests for the speech-to-text confidence check, with Whisper replaced.
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
+import io
+import struct
 import sys
 import types
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,6 +20,7 @@ if "faster_whisper" not in sys.modules:
         import faster_whisper  # noqa: F401
     except ImportError:  # the backend environment has no audio libraries
         sys.modules["faster_whisper"] = types.SimpleNamespace(WhisperModel=None)
+from pipeline import stt as stt_module  # noqa: E402
 from pipeline.stt import RobustSTT  # noqa: E402
 
 
@@ -66,3 +71,34 @@ def test_likely_hallucinations_are_rejected(text, avg_logprob, no_speech_prob):
 
 def test_other_text_is_not_checked_against_the_list():
     assert heard("Okay, I'll send it.", -0.44, 0.0, 1.36).accepted
+
+
+@pytest.mark.parametrize("rate, expected", [
+    (8000, [-1, -0.5, 0, 0.25, 0.5, 0.5]),
+    (16000, [-1, 0, 0.5]),
+    (48000, [-1]),
+])
+def test_transcribe_wav_resamples_pcm16_and_uses_no_hints(monkeypatch, rate, expected):
+    np = pytest.importorskip("numpy")
+    calls = []
+
+    class RecordingWhisper(FakeWhisper):
+        def transcribe(self, audio, **kwargs):
+            calls.append((audio, kwargs))
+            return super().transcribe(audio, **kwargs)
+
+    whisper = RecordingWhisper("A blue bag.", -0.4, 0, 1)
+    monkeypatch.setattr(stt_module, "WhisperModel", lambda *args, **kwargs: whisper)
+    stt = RobustSTT("fake-model")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        w.writeframes(struct.pack("<3h", -32768, 0, 16384))
+
+    heard = stt.transcribe_wav(buf.getvalue())
+    assert stt.model_name == "fake-model"
+    assert heard.accepted and heard.text == "A blue bag."
+    [(audio, kwargs)] = calls
+    assert audio.dtype == np.float32
+    assert audio.tolist() == pytest.approx(expected)
+    assert kwargs["hotwords"] is None

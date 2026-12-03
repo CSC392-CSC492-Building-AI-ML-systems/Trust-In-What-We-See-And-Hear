@@ -1,3 +1,8 @@
+"""Tests for the profile and onboarding endpoints.
+
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
+"""
+
 import json
 from uuid import UUID
 
@@ -33,6 +38,13 @@ ONBOARDING = {
     "accept_privacy_policy": True,
     "answers": {"age_range": "25-34"},
 }
+APPROVED_VOICE = {
+    "status": "ready",
+    "sample_storage_path": f"{USER_ID}/sample.wav",
+    "script_checked_path": f"{USER_ID}/sample.wav",
+    "script_check_model": "large-v3-turbo/script-match-v1",
+}
+MOCK_APPROVED_VOICE = {**APPROVED_VOICE, "script_check_model": "mock"}
 
 
 def unique_violation(constraint):
@@ -97,13 +109,41 @@ def test_get_profile_marks_verified_users(users_client, supabase_db):
     assert users_client.get("/api/v1/users/me").json()["verified"] is True
 
 
-@pytest.mark.parametrize("voice", [{"status": "ready"}, [{"status": "ready"}]])
-def test_get_profile_includes_voice_status(users_client, supabase_db, voice):
+@pytest.mark.parametrize(("voice", "expected"), [
+    (APPROVED_VOICE, "ready"),
+    ([APPROVED_VOICE], "ready"),
+    pytest.param(MOCK_APPROVED_VOICE, "failed", id="mock-approved"),
+])
+def test_get_profile_includes_voice_status(users_client, supabase_db, voice, expected):
     row = {**PROFILE_ROW, "voice": voice}
     supabase_db.handler = lambda request: httpx.Response(200, json=[row])
     response = users_client.get("/api/v1/users/me")
-    assert response.json()["voice_status"] == "ready"
-    assert "voice:voices(status)" in supabase_db.requests[0].url.params["select"]
+    assert response.json()["voice_status"] == expected
+    assert (
+        "voice:voices(status,sample_storage_path,script_checked_path,script_check_model)"
+        in supabase_db.requests[0].url.params["select"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("voice", "mock_mode", "expected"),
+    [
+        (None, False, None),
+        ([], False, None),
+        ({"status": "ready", "sample_storage_path": "legacy.wav"}, False, "failed"),
+        (MOCK_APPROVED_VOICE, False, "failed"),
+        (MOCK_APPROVED_VOICE, True, "ready"),
+    ],
+)
+def test_patch_profile_reports_effective_voice_status(
+    application, users_client, supabase_db, voice, mock_mode, expected
+):
+    application.state.settings.voice_check_mock = mock_mode
+    row = {**PROFILE_ROW, "voice": voice}
+    supabase_db.handler = lambda request: httpx.Response(200, json=[row])
+    response = users_client.patch("/api/v1/users/me", json={"preferred_language": "en"})
+    assert response.status_code == 200
+    assert response.json()["voice_status"] == expected
 
 
 def test_get_profile_before_onboarding_is_404(users_client, supabase_db):
@@ -133,6 +173,19 @@ def test_onboarding_creates_profile(users_client, supabase_db):
     assert row["onboarding_answers"] == {"age_range": "25-34"}
     assert row["privacy_policy_version"] == "2026-11"
     assert row["privacy_policy_accepted_at"]
+
+
+@pytest.mark.parametrize(("voice", "expected"), [
+    (None, None),
+    ({"status": "ready"}, "failed"),
+    pytest.param(MOCK_APPROVED_VOICE, "failed", id="mock-approved"),
+])
+def test_onboarding_reports_effective_voice_status(users_client, supabase_db, test_user, voice, expected):
+    test_user.user_metadata = {"display_name": {"first_name": "Alex", "last_name": "Morgan"}}
+    supabase_db.handler = lambda request: httpx.Response(201, json=[{**PROFILE_ROW, "voice": voice}])
+    response = users_client.post("/api/v1/users/me/onboarding", json=ONBOARDING)
+    assert response.status_code == 201
+    assert response.json()["voice_status"] == expected
 
 
 @pytest.mark.parametrize(
@@ -176,6 +229,9 @@ def test_onboarding_rejects_invalid_requests(users_client, supabase_db, changes)
         {"first_name": "Alex", "last_name": "x" * 51},
         {"first_name": 1, "last_name": "Morgan"},
         {"full_name": "Alex Morgan"},
+        {"display_name": "Alex Morgan"},
+        {"display_name": None},
+        {"display_name": {"first_name": "Alex"}},
     ],
 )
 def test_onboarding_without_valid_names_is_422(
@@ -203,6 +259,26 @@ def test_onboarding_trims_names_and_ignores_other_metadata(
     assert (row["first_name"], row["last_name"]) == ("Alex", "Morgan")
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        # What the sign-up form saves.
+        {"display_name": {"first_name": " Alex ", "last_name": "Morgan"}},
+        # Valid top-level names are used if `display_name` is not valid.
+        {"display_name": {"first_name": ""}, "first_name": "Alex", "last_name": "Morgan"},
+    ],
+)
+def test_onboarding_reads_names_from_display_name(
+    users_client, supabase_db, test_user, metadata
+):
+    test_user.user_metadata = metadata
+    supabase_db.handler = lambda request: httpx.Response(201, json=[PROFILE_ROW])
+    response = users_client.post("/api/v1/users/me/onboarding", json=ONBOARDING)
+    assert response.status_code == 201
+    row = json.loads(supabase_db.requests[0].content)
+    assert (row["first_name"], row["last_name"]) == ("Alex", "Morgan")
+
+
 def test_onboarding_requires_privacy_policy(users_client, supabase_db):
     body = {key: value for key, value in ONBOARDING.items() if key != "accept_privacy_policy"}
     response = users_client.post("/api/v1/users/me/onboarding", json=body)
@@ -213,16 +289,104 @@ def test_onboarding_requires_privacy_policy(users_client, supabase_db):
 
 
 def test_update_sends_only_the_given_fields(users_client, supabase_db):
-    row = {**PROFILE_ROW, "last_name": "Morgan-Lee"}
+    row = {**PROFILE_ROW, "username": "alex_m"}
     supabase_db.handler = lambda request: httpx.Response(200, json=[row])
+    response = users_client.patch("/api/v1/users/me", json={"username": "alex_m"})
+    assert response.status_code == 200
+    assert response.json()["username"] == "alex_m"
+
+    [request] = supabase_db.requests
+    assert request.method == "PATCH"
+    assert dict(request.url.params) == {"id": f"eq.{USER_ID}", "select": request.url.params["select"]}
+    assert json.loads(request.content) == {"username": "alex_m"}
+
+
+# Changing the name: identity verification checks the ID against it.
+
+
+def name_db(supabase_db, *, verified=False, latest_status=None, updated=True):
+    """Supabase for a name change: the current profile, the latest verification, the update."""
+    current = {
+        "first_name": "Alex",
+        "last_name": "Morgan",
+        "verified_at": "2026-11-20T00:00:00+00:00" if verified else None,
+    }
+    latest = [] if latest_status is None else [{"status": latest_status}]
+
+    def handler(request):
+        table = request.url.path.rsplit("/", 1)[-1]
+        if request.method == "GET" and table == "users":
+            return httpx.Response(200, json=[current])
+        if request.method == "GET" and table == "identity_verifications":
+            return httpx.Response(200, json=latest)
+        if request.method == "PATCH":
+            body = json.loads(request.content)
+            return httpx.Response(200, json=[{**PROFILE_ROW, **body}] if updated else [])
+        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+    supabase_db.handler = handler
+
+
+def patches(supabase_db):
+    return [request for request in supabase_db.requests if request.method == "PATCH"]
+
+
+@pytest.mark.parametrize("latest_status", [None, "declined", "expired", "abandoned"])
+def test_update_changes_the_name_before_verification(users_client, supabase_db, latest_status):
+    # A user declined for a name mismatch can correct their name and verify again.
+    name_db(supabase_db, latest_status=latest_status)
     response = users_client.patch("/api/v1/users/me", json={"last_name": "  Morgan-Lee  "})
     assert response.status_code == 200
     assert response.json()["last_name"] == "Morgan-Lee"
 
-    request = supabase_db.requests[0]
-    assert request.method == "PATCH"
+    [request] = patches(supabase_db)
     assert request.url.params["id"] == f"eq.{USER_ID}"
+    # Checked again in the update, in case verification finished meanwhile.
+    assert request.url.params["verified_at"] == "is.null"
     assert json.loads(request.content) == {"last_name": "Morgan-Lee"}
+
+
+def test_update_cannot_change_the_name_once_verified(users_client, supabase_db):
+    name_db(supabase_db, verified=True)
+    response = users_client.patch("/api/v1/users/me", json={"first_name": "Sam"})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "name_locked"
+    assert patches(supabase_db) == []
+
+
+@pytest.mark.parametrize(
+    "latest_status", ["not_started", "in_progress", "in_review", "awaiting_user", "resubmitted"]
+)
+def test_update_cannot_change_the_name_during_verification(
+    users_client, supabase_db, latest_status
+):
+    name_db(supabase_db, latest_status=latest_status)
+    response = users_client.patch(
+        "/api/v1/users/me", json={"first_name": "Sam", "username": "sam"}
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "name_locked"
+    assert patches(supabase_db) == []
+
+
+def test_update_with_the_same_name_is_allowed_once_verified(users_client, supabase_db):
+    # A form that sends every field, unchanged, still works.
+    name_db(supabase_db, verified=True)
+    response = users_client.patch(
+        "/api/v1/users/me",
+        json={"first_name": "Alex", "last_name": "Morgan", "username": "alex_m"},
+    )
+    assert response.status_code == 200
+    [request] = patches(supabase_db)
+    assert "verified_at" not in request.url.params
+
+
+def test_update_cannot_change_the_name_if_verified_meanwhile(users_client, supabase_db):
+    # Unverified when checked, verified by the time of the update.
+    name_db(supabase_db, updated=False)
+    response = users_client.patch("/api/v1/users/me", json={"first_name": "Sam"})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "name_locked"
 
 
 def test_update_can_remove_onboarding_answers(users_client, supabase_db):

@@ -42,7 +42,7 @@ then Answer, and talk. Use headphones so the
 caller does not hear itself. The score and feedback appear after you hang
 up. The link may show a 404 for the first minute.
 
-Anyone with the link can make calls, so only share it in the team channel.
+Anyone with the link can make calls. Keep the operator link and token private.
 
 ## Sharing the pod
 
@@ -69,10 +69,10 @@ page, or else the `--voice` file of whoever started the pod.
 1. The app calls `POST /api/v1/calls`. The backend checks the consent and
    returns the pod's address with a one-time token.
 2. The browser connects to the pod. The pod claims the call from the
-   backend with the token and the shared secret, and gets the scenario and
-   a signed link to the persona's voice.
-3. The pod downloads the voice, and the call runs between the browser and
-   the pod.
+   backend with the token and the shared secret. It gets the scenario and,
+   if the real pipeline approved the persona's recording, a signed voice link.
+3. The pod downloads the recording when it gets a link and uses its default
+   voice otherwise. The call runs between the browser and the pod.
 4. After the call, the pod sends the score to the backend, and the app
    reads it from `GET /api/v1/calls/<id>`.
 
@@ -93,21 +93,34 @@ the local Supabase, not the rest of its API.
    `python3 voice-pipeline/dev/tunnels.py`
    With the hosted Supabase, add `--no-supabase`.
 3. `python3 voice-pipeline/dev/pod.py start --backend <backend address it printed>`
-4. When the pod is ready, set the three settings the two scripts printed in
-   `backend/.env` (`npm run setup` already wrote the first two with the
-   mock's values, so replace those):
+4. When the pod is ready, copy its settings and the voice-link address
+   from the two scripts into `backend/.env`. Replace the local mock values
+   if `npm run setup` wrote them.
 
    | Setting | Value |
    |---|---|
    | `PIPELINE_WS_URL` | `wss://<pod id>-8001.proxy.runpod.net` |
+   | `PIPELINE_HTTP_URL` | `https://<pod id>-8001.proxy.runpod.net` (the bare origin for voice checks) |
    | `PIPELINE_BACKEND_SECRET` | the secret `pod.py` names when the pod is ready: the contents of `~/.tiwwsah/pipeline-backend-secret.txt`, which it makes the first time, or your own `PIPELINE_BACKEND_SECRET`, if you set one when starting the pod |
+   | `VOICE_CHECK_MOCK` | `false` |
    | `PIPELINE_SUPABASE_URL` | the voice-link address from `tunnels.py` (leave it out with `--no-supabase`) |
 
    Then stop `npm run dev` with Ctrl+C and start it again as
-   `npm run dev -- --pipeline`. It starts no mock and leaves these settings
-   to the backend, and it stops if `PIPELINE_WS_URL` is still the mock's.
+   `npm run dev -- --pipeline`. It forces `VOICE_CHECK_MOCK=false`. Shell
+   settings take precedence over the file. A local mock WebSocket address
+   stops startup. A missing HTTP origin or a literal local mock HTTP origin
+   leaves calls available and voice enrollment unavailable.
 
-5. Make a call. Until the app can, from `backend/`:
+5. To test a cloned voice, enroll it as the persona before the call. In
+   the backend's `/docs`, authorize with the persona's Supabase access
+   token and run `POST /api/v1/users/me/voice/script`. Record yourself
+   reading the returned `text`, then send the file as `audio`, the returned
+   `id` as `script_id`, and your `owner_consent=true` in the multipart form
+   for `PUT /api/v1/users/me/voice`. Submit before `expires_at`. See the
+   enrollment guide for consent, limits and retries.
+   [Voice script check](../../docs/voice-script-check.md#frontend-handoff)
+
+6. Make a call. Until the app can, from `backend/`:
 
    ```bash
    uv run python ../voice-pipeline/dev/backend_call.py \
@@ -117,9 +130,9 @@ the local Supabase, not the rest of its API.
    It starts a call, plays the three short replies in `dev/replies/` as
    your side of the conversation (or your own WAVs, 16 kHz mono 16-bit,
    listed after the options),
-   hangs up and prints the score the backend stored. The persona needs a
-   voice uploaded through `PUT /api/v1/users/me/voice` (the local demo
-   accounts have none), and each call uses up one consent.
+   hangs up and prints the score the backend stored. Local demo accounts
+   use the default voice until they enroll with the real pipeline. Each
+   call to a friend uses up one consent.
 
 The tunnel addresses change every time `tunnels.py` starts, and a pod keeps
 the backend address it was started with, so restart both together.
@@ -148,5 +161,5 @@ The messages are in `../PROTOCOL.md`.
 Coding agents: only start or stop pods when the person asks, since each
 start costs money.
 
-AI-assisted documentation (written with Claude Code), cited per the CSC398
+AI-assisted documentation (written with Claude Code and Codex), cited per the CSC398
 AI policy.

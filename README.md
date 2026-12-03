@@ -54,6 +54,16 @@ Ctrl+C stops the frontend, backend and mock. Supabase keeps running in Docker; s
 run `npm run setup` again. To use the hosted Supabase project instead, put its URL and keys in
 those files (see [docs/authentication.md](docs/authentication.md)).
 
+For a backend you start on its own against the mock, add these to an older `backend/.env`
+if they are missing. Use your `PIPELINE_PORT` if you changed it.
+
+```dotenv
+PIPELINE_HTTP_URL=http://localhost:8001
+VOICE_CHECK_MOCK=true
+```
+
+`npm run dev` sets both for its own mock, including when the file has old values.
+
 You can also run one part on its own, for example `npm run dev` in `frontend/tiwwsah_webapp` or
 `uv run fastapi dev` in `backend`.
 
@@ -116,6 +126,12 @@ you run `npm run supabase db reset`.
 Starting a call (`POST /api/v1/calls`) works in both options. The backend returns a `ws_url` on the
 mock, and the mock plays a whole call over it.
 
+Both options also support testing voice enrollment. The mock gives recordings a canned score.
+Calls always use the default voice for mock-approved recordings. Set `MOCK_VOICE_CHECK_SCORE`
+(default `0.95`), `MOCK_VOICE_CHECK_ERROR` (default `false`) or `MOCK_VOICE_CHECK_DELAY` in seconds
+(default `1`) in the shell to test other responses. See the
+[voice script check guide](docs/voice-script-check.md).
+
 The mock does not report back to the backend, so the backend never learns how the call went. Its
 copy of the call stays `queued`. The first time the call's owner reads it, or their call history,
 more than two minutes after it started, it changes to `failed` (`timed_out`). The mock's own canned
@@ -125,8 +141,10 @@ The real voice pipeline needs a large NVIDIA GPU, so neither option runs it. The
 rented GPU with `voice-pipeline/dev/pod.py` (see [voice-pipeline/dev/POD.md](voice-pipeline/dev/POD.md)).
 By default that pod uses its own test page and token. To connect it to your local backend instead,
 follow "With the backend" in POD.md: it tunnels the backend to the pod, and
-`npm run dev -- --pipeline` then starts the stack with no mock, using the pod's settings from
-`backend/.env`. `npm run docker` always uses the mock.
+`npm run dev -- --pipeline` then starts the stack in real mode, using the pod's settings from
+the shell or `backend/.env`. Set `PIPELINE_HTTP_URL` to the pod's bare HTTPS origin for enrollment.
+Calls can still work if that setting is empty or still points at the local mock. `npm run docker`
+always uses the mock.
 
 ### Tests
 
@@ -180,3 +198,5 @@ the frontend at the new backend port. A frontend you start on its own reads the 
   file and run `npm run setup` again.
 - **"Docker is not running"**: start Docker Desktop, or the Docker daemon on Linux, and run the
   command again.
+
+AI-assisted changes (written with Codex and Claude Code), cited per the CSC398 AI policy.

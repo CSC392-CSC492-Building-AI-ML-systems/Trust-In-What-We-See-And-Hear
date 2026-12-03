@@ -1,4 +1,7 @@
-"""Shared, documented error responses."""
+"""Shared, documented error responses.
+
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
+"""
 
 import math
 from typing import Any, Literal, NoReturn
@@ -127,7 +130,14 @@ async def request_validation_error_handler(
     The default response echoes the invalid input, and a request body may contain
     `NaN` or `Infinity`, which cannot be encoded as JSON. Without this they give `500`.
     """
-    errors = _replace_non_finite(jsonable_encoder(exc.errors()))
+    errors = exc.errors()
+    if request.method == "PUT" and request.url.path.endswith("/api/v1/users/me/voice"):
+        # Malformed multipart fields can contain parts of the recording.
+        errors = [
+            {"loc": item["loc"], "type": item["type"], "msg": "Invalid voice upload field."}
+            for item in errors
+        ]
+    errors = _replace_non_finite(jsonable_encoder(errors))
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"detail": errors}
     )

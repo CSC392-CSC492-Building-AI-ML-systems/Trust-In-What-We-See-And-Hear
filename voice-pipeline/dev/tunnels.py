@@ -19,7 +19,7 @@ Cloudflare.cloudflared; Linux: see Cloudflare's downloads page). The
 addresses change every time this starts. Anyone who has them can reach the
 backend while it runs, so share them only with the team. See voice-pipeline/dev/POD.md.
 
-AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI policy.
 """
 
 from __future__ import annotations
@@ -175,10 +175,12 @@ def main() -> None:
         print("1. Start the pod against this backend:")
         print(f"     python voice-pipeline/dev/pod.py start --backend {backend}")
         print()
-        print("2. Then set these in backend/.env (pod.py prints the first two) and restart the")
+        print("2. Then set these in backend/.env (pod.py prints its settings when ready) and restart the")
         print("   backend with `npm run dev -- --pipeline`:")
         print("     PIPELINE_WS_URL=wss://<pod id>-8001.proxy.runpod.net")
+        print("     PIPELINE_HTTP_URL=https://<pod id>-8001.proxy.runpod.net")
         print("     PIPELINE_BACKEND_SECRET=<the secret pod.py names when the pod is ready>")
+        print("     VOICE_CHECK_MOCK=false")
         if len(tunnels) > 1:
             print(f"     PIPELINE_SUPABASE_URL={tunnels[1].address}")
         print()

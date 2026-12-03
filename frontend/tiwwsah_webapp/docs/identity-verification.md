@@ -96,7 +96,7 @@ Returns `200`:
 | `not_started`, `in_progress`, `awaiting_user`, `resubmitted` | Not finished, or Didit is still deciding | "Checking your result…", with **Continue verification** (calls `POST` again) | Yes |
 | `approved` (`verified: true`) | Passed | "You're verified" and **Continue** | Stop |
 | `in_review` | A person at Didit is reviewing it; can take hours | "We're reviewing your ID. We'll update this when it's done." | Stop |
-| `declined` | Failed a check | "We couldn't verify your identity." and **Try again** (`POST`) | Stop |
+| `declined` | Failed a check, including the name on the ID not matching the account's | "We couldn't verify your identity.", a reminder that the ID's name must match the account's, and **Try again** (`POST`) | Stop |
 | `expired`, `abandoned` | Never opened, or not finished in time | "Your verification timed out." and **Try again** (`POST`) | Stop |
 | `kyc_expired` | The verified document has expired | "Your ID has expired." and **Try again** (`POST`) | Stop |
 

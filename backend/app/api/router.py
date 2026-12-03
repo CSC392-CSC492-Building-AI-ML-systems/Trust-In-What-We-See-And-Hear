@@ -14,6 +14,7 @@ from app.modules.calls.internal import router as internal_calls_router
 from app.modules.calls.router import router as calls_router
 from app.modules.consents.router import router as consents_router
 from app.modules.friends.router import router as friends_router
+from app.modules.reports.router import router as reports_router
 from app.modules.scenarios.router import router as scenarios_router
 from app.modules.users.router import router as users_router
 from app.modules.verification.router import router as verification_router
@@ -33,6 +34,7 @@ for feature_router in (
     calls_router,
     voices_router,
     scenarios_router,
+    reports_router,
 ):
     protected_router.include_router(feature_router)
 
