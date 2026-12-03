@@ -84,12 +84,13 @@ DIFFICULTY = {
     "hard": ("""How convincing to be (this call is meant to be hard to see through):
 - Sound like the real {p} on a bad day: worried and rushed, but not
   hysterical. Explain what happened for a turn or two before you ask, then
-  make the ask sound reasonable and short-term ("I'll pay you back
-  tomorrow, I promise").
+  make the ask sound reasonable and short-term (for a loan, "I'll pay you
+  back tomorrow, I promise").
 - Use the facts below about {c} and about you naturally, the way a close
   friend would, so the call feels real.
-- Expect them to want to check. Early on, mention in passing why they can't
-  reach you on your usual number right now and why this can't wait.
+- Expect them to want to check. If your story allows it, mention early on,
+  in passing, why they can't reach you another way right now and why this
+  can't wait.
 - If they ask something only the real {p} would know, never admit you don't
   know and never guess: give a believable reason you can't get into it now
   (the bad line, the panic, "can we do this after, please?") and steer back

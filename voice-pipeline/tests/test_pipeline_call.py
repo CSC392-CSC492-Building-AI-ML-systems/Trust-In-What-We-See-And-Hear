@@ -25,7 +25,7 @@ from starlette.websockets import WebSocketDisconnect
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from pipeline import session as session_module  # noqa: E402
-from pipeline.calls import CallsUnavailable, DevCalls  # noqa: E402
+from pipeline.calls import SAMPLE_CONTEXT, CallsUnavailable, DevCalls  # noqa: E402
 from pipeline.config import Settings  # noqa: E402
 from pipeline.models import Models  # noqa: E402
 from pipeline.parts import EngineInfo, Heard, Piece, Utterance  # noqa: E402
@@ -806,6 +806,23 @@ def test_the_caller_cannot_hang_up_on_someone_who_is_only_unsure(rig):
         assert ws.receive_json()["type"] == "speech_end"
         read_turn(ws, 3)
         ws.send_json({"type": "played", "turn_id": 3})
+        assert ws.receive_json() == {"type": "call_ended", "reason": "completed"}
+
+
+def test_an_easy_caller_hangs_up_at_the_first_doubt(rig, tmp_path):
+    # Easy hangs up even on words that read as unsure, which other levels ignore.
+    data = json.loads(SAMPLE_CONTEXT.read_text())
+    data["scenario"]["difficulty"] = "easy"
+    (tmp_path / "easy.json").write_text(json.dumps(data))
+    rig.calls = DevCalls("secret", rig.calls.voice, tmp_path / "easy.json")
+    rig.stt.results = [Heard("I'm not sure this is really you.", True)]
+    rig.llm.replies = ["Hey, it is me calling you.", "Okay, okay. Sorry I bothered you. [end call]"]
+    with rig.client().websocket_connect(URL) as ws:
+        answer(ws)
+        say_something(ws)
+        assert ws.receive_json()["type"] == "speech_end"
+        read_turn(ws, 2)
+        ws.send_json({"type": "played", "turn_id": 2})
         assert ws.receive_json() == {"type": "call_ended", "reason": "completed"}
 
 

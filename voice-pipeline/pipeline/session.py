@@ -189,8 +189,10 @@ class CallSession:
         # What is remembered is what was spoken, so the model sees its own
         # replies as short as they were. The end marker can sit past the cut.
         _, ended = split_end(self.clean(full))
-        if ended and only_hesitating(user_text):
-            ended = False  # the caller does not give up on someone who is unsure
+        # The caller does not give up on someone who is unsure, except on easy,
+        # where hanging up at the first doubt is the point.
+        if ended and self.ctx.scenario.difficulty != "easy" and only_hesitating(user_text):
+            ended = False
         text = split_end(self.clean(chunker.text()))[0]
         if text:
             # Store the cleaned reply so the model does not see (and copy) labels.
