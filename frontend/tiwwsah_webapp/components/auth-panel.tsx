@@ -82,7 +82,7 @@ export function AuthPanel() {
         }
 
         setMode("login");
-        setSuccess(`We sent a verification link to ${email}. Verify your email, then log in.`);
+        setSuccess(`If ${email} is not already in use, we’ll send a verification link. Check your inbox, verify your email, then log in.`);
         setIsSubmitting(false);
         return;
       } else {
@@ -121,7 +121,7 @@ export function AuthPanel() {
         <span className="auth-heading-icon"><LockKeyhole aria-hidden="true" /></span>
         <div>
           <p>{mode === "login" ? "Welcome back" : "Create your account"}</p>
-          <h2>{mode === "login" ? "Sign in to ScamAI" : "Start practising safely"}</h2>
+          <h2>{mode === "login" ? "Sign in to ScamAI" : "Start practicing safely"}</h2>
         </div>
       </div>
 
@@ -132,16 +132,19 @@ export function AuthPanel() {
 
       <form className="auth-form" key={mode} onSubmit={handleSubmit}>
         {mode === "register" && (
-          <div className="auth-name-row">
-            <label>
-              First name
-              <input name="firstName" type="text" autoComplete="given-name" placeholder="Alex" required />
-            </label>
-            <label>
-              Last name
-              <input name="lastName" type="text" autoComplete="family-name" placeholder="Morgan" required />
-            </label>
-          </div>
+          <>
+            <p className="auth-name-guidance"><ShieldCheck aria-hidden="true" /><span>Use your full legal name exactly as it appears on your government-issued ID. It will be checked during identity verification.</span></p>
+            <div className="auth-name-row">
+              <label>
+                First name
+                <input name="firstName" type="text" autoComplete="given-name" placeholder="Alex" required />
+              </label>
+              <label>
+                Last name
+                <input name="lastName" type="text" autoComplete="family-name" placeholder="Morgan" required />
+              </label>
+            </div>
+          </>
         )}
 
         <label>
