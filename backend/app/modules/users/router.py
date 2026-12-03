@@ -1,3 +1,8 @@
+"""Current-user profile and onboarding routes.
+
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
+"""
+
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, NoReturn
 
@@ -23,6 +28,7 @@ from app.modules.users.schemas import (
     UserProfileResponse,
 )
 from app.modules.verification.service import SETTLED, latest_verification
+from app.modules.voices.status import VOICE_APPROVAL_COLUMNS, effective_status
 
 router = APIRouter(prefix="/users/me", tags=["Users"])
 
@@ -33,7 +39,7 @@ PROFILE_COLUMNS = (
     "id,username,first_name,last_name,preferred_language,verified_at,onboarding_answers,"
     "created_at,"
     # One-to-one (voices.user_id is unique), so PostgREST embeds an object or null.
-    "voice:voices(status)"
+    f"voice:voices({VOICE_APPROVAL_COLUMNS})"
 )
 # Default Postgres names for the primary key and the unique username constraint.
 PROFILE_EXISTS_CONSTRAINT = "users_pkey"
@@ -76,7 +82,9 @@ PROFILE_NOT_FOUND_RESPONSES: Responses = {
 
 
 @router.get("", response_model=UserProfileResponse, responses=PROFILE_NOT_FOUND_RESPONSES)
-async def get_user_info(user: CurrentUser, supabase_db: SupabaseDb) -> UserProfileResponse:
+async def get_user_info(
+    request: Request, user: CurrentUser, supabase_db: SupabaseDb
+) -> UserProfileResponse:
     """Return the current user's profile.
 
     Returns `404` if the user has not finished onboarding, because the profile
@@ -88,7 +96,7 @@ async def get_user_info(user: CurrentUser, supabase_db: SupabaseDb) -> UserProfi
         database_unavailable()
     if not rows:
         _profile_not_found()
-    return _to_profile(rows[0])
+    return _to_profile(rows[0], allow_mock=request.app.state.settings.voice_check_mock)
 
 
 @router.patch(
@@ -97,7 +105,7 @@ async def get_user_info(user: CurrentUser, supabase_db: SupabaseDb) -> UserProfi
     responses=PROFILE_NOT_FOUND_RESPONSES | PROFILE_UPDATE_CONFLICT_RESPONSES,
 )
 async def edit_user_info(
-    payload: UpdateProfileRequest, user: CurrentUser, supabase_db: SupabaseDb
+    payload: UpdateProfileRequest, request: Request, user: CurrentUser, supabase_db: SupabaseDb
 ) -> UserProfileResponse:
     """Update the current user's profile.
 
@@ -110,7 +118,7 @@ async def edit_user_info(
     """
     values = payload.model_dump(exclude_unset=True)
     if not values:
-        return await get_user_info(user, supabase_db)
+        return await get_user_info(request, user, supabase_db)
     filters = {"id": f"eq.{user.user_id}"}
     renames = await _renames(supabase_db, user, values)
     if renames:
@@ -128,7 +136,7 @@ async def edit_user_info(
         if renames:
             _name_locked_verified()
         _profile_not_found()
-    return _to_profile(rows[0])
+    return _to_profile(rows[0], allow_mock=request.app.state.settings.voice_check_mock)
 
 
 async def _renames(
@@ -230,10 +238,10 @@ async def finish_onboarding(
         if exc.constraint == USERNAME_TAKEN_CONSTRAINT:
             _username_taken()
         raise
-    return _to_profile(created)
+    return _to_profile(created, allow_mock=request.app.state.settings.voice_check_mock)
 
 
-def _to_profile(row: dict[str, Any]) -> UserProfileResponse:
+def _to_profile(row: dict[str, Any], *, allow_mock: bool) -> UserProfileResponse:
     try:
         return UserProfileResponse(
             user_id=row["id"],
@@ -244,7 +252,7 @@ def _to_profile(row: dict[str, Any]) -> UserProfileResponse:
             verified=row["verified_at"] is not None,
             onboarding_answers=row["onboarding_answers"],
             created_at=row["created_at"],
-            voice_status=_voice_status(row.get("voice")),
+            voice_status=_voice_status(row.get("voice"), allow_mock=allow_mock),
         )
     except (KeyError, ValidationError):
         # A row missing columns or holding invalid values is a malformed response.
@@ -263,11 +271,11 @@ def _invalid_names() -> NoReturn:
     )
 
 
-def _voice_status(voice: Any) -> str | None:
+def _voice_status(voice: Any, *, allow_mock: bool) -> str | None:
     # Accept a one-item list too, in case PostgREST does not detect the one-to-one.
     if isinstance(voice, list):
         voice = voice[0] if voice else None
-    return voice["status"] if isinstance(voice, dict) else None
+    return effective_status(voice, allow_mock=allow_mock) if isinstance(voice, dict) else None
 
 
 def _profile_not_found() -> NoReturn:

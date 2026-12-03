@@ -27,6 +27,7 @@ whose call never starts is deleted after VOICE_UNCLAIMED_SECONDS.
     PIPELINE_DEV_SECONDS   call time limit, default 300
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 from __future__ import annotations
@@ -233,6 +234,10 @@ class BackendCalls:
             if delay is not None:
                 await asyncio.sleep(delay)
         log.error("call %s: result not delivered, %s", call_id, problem)
+
+
+def voice_check_secret(calls: object) -> str:
+    return calls.secret if isinstance(calls, BackendCalls) else ""
 
 
 class VoiceError(Exception):

@@ -38,11 +38,6 @@ CONSENT_COLUMNS = (
     f"consenter:users!scam_consents_consenter_id_fkey({PUBLIC_USER_COLUMNS})"
 )
 
-# Voice statuses in which the friend's own voice is used in a call; otherwise
-# the call uses the default voice. Cloning is zero-shot, so a voice is "ready"
-# as soon as its sample upload is saved.
-USABLE_VOICE_STATUSES = frozenset({"ready"})
-
 # PostgreSQL reads the timestamp `now` as the current time on the database.
 DATABASE_NOW = "now"
 

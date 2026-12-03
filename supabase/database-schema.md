@@ -25,6 +25,7 @@ and the tables only store the storage path.
 | `identity_verifications` | Each identity verification session started with Didit, and its status | `VerifyUser`, `getVerification` |
 | `friendships` | Friend requests and accepted friendships between two users | `sendFriendRequest`, `acceptFriendRequest`, `declineFriendRequest`, `getFriendsList`, `removeFriend` |
 | `voices` | Each user's own voice reference sample for the voice pipeline | `uploadVoiceSample`, `getVoice`, `deleteVoice` |
+| `voice_scripts` | Expiring, single-use scripts for voice enrollment | `issueVoiceScript`, `uploadVoiceSample` |
 | `scam_consents` | Time-limited permission from a friend to use their profile and voice | `RequestConsent`, `AcceptConsent`, `DeclineConsent`, `getConsents` |
 | `scam_scenarios` | Built-in and user-created scam scripts the AI pipeline uses | `addScenario`, `removeScenario`, `UpdateScenario` |
 | `calls` | One row per simulated scam call | `GetCallHistory`, `GetCallDetails` |
@@ -39,6 +40,7 @@ erDiagram
     users ||--o{ friendships : "sends request"
     users ||--o{ friendships : "receives request"
     users ||--o| voices : "has voice"
+    users ||--o{ voice_scripts : "requests enrollment scripts"
     users ||--o{ scam_consents : "requests"
     users ||--o{ scam_consents : "grants"
     users ||--o{ scam_scenarios : "creates"
@@ -67,8 +69,8 @@ being impersonated).
 
 Before starting a simulated call, the backend must check that the consent is `accepted`, unused
 and not expired, and that the two users are still friends, then mark the consent used.
-`use_consent` in `backend/app/modules/consents/service.py` does all of this. If Sam's voice is not
-`ready`, the call uses the voice pipeline's default voice.
+`use_consent` in `backend/app/modules/consents/service.py` does all of this. The call uses the
+pipeline's default voice unless Sam's current sample has real approval and is `ready`.
 
 ---
 
@@ -216,11 +218,18 @@ create index friendships_addressee_id_idx on public.friendships(addressee_id);
 One voice per user. The voice engines are pretrained and clone a voice from a reference recording, so there
 is no per-user training: the user uploads a reference sample of their own voice
 (`PUT /api/v1/users/me/voice`), and uploading again replaces it and deletes the old files. The
-backend tidies the recording (silence at the ends cut, long pauses shortened, at most 30 seconds kept, leveled) and checks it (at most 60 seconds as recorded, at least 10 seconds of speech, not silent) and sets `status` to `ready` as soon as it
-is saved, since the voice pipeline reads the sample directly when a call starts. `uploaded` and
+backend tidies the recording (silence at the ends cut, long pauses shortened, at most 30 seconds kept, leveled)
+and checks its length and loudness. The backend checks the resulting WAV against the issued script
+before storing it and marking it `ready`. `uploaded` and
 `training` are not used for now, and nothing is derived from the sample, so `model_storage_path`
 stays null. Only the owner's own voice is ever uploaded. Friends get access through
 `scam_consents`, and never receive any file.
+
+Migration `0008_voice_script_checks.sql` adds `script_checked_path` and `script_check_model`.
+An approved voice needs a nonempty path that matches the checked path and a model version.
+Approval relies on immutable object keys in the configured voice samples bucket. Existing voices
+retain null evidence. Replacing a sample changes its key, so any older approval no longer applies.
+Calls accept only real pipeline approvals, even where the local mock can enroll samples.
 
 ```sql
 create table public.voices (
@@ -229,6 +238,8 @@ create table public.voices (
   sample_storage_path   text,                      -- Supabase Storage: voice-samples/{user_id}/{upload_id}.wav
   sample_duration_seconds numeric(6,2),
   model_storage_path    text,                      -- Supabase Storage: voice-models/..., if the pipeline derives a file (TBD)
+  script_checked_path   text,
+  script_check_model    text,
   status                voice_status not null default 'uploaded',
   error_message         text,
   -- User confirms the sample is their own voice and agrees to it being cloned
@@ -236,6 +247,28 @@ create table public.voices (
   created_at            timestamptz not null default now(),
   updated_at            timestamptz not null default now()
 );
+```
+
+### `voice_scripts` (migration `0008`)
+
+Issuing a script marks the previous unused one used. The partial unique index allows at most
+one unused script per user. Uploads atomically claim an unused, unexpired script belonging
+to the user. If the pipeline is unavailable, the backend can restore the claim only if its
+`used_at` still matches the returned timestamp and there is no other unused script.
+
+```sql
+create table public.voice_scripts (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null references public.users(id) on delete cascade,
+  text       text not null,
+  expires_at timestamptz not null,
+  used_at    timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index voice_scripts_user_created_idx on public.voice_scripts (user_id, created_at);
+create unique index voice_scripts_one_unused_per_user
+  on public.voice_scripts (user_id) where used_at is null;
 ```
 
 ### `scam_consents` (RequestConsent, AcceptConsent, DeclineConsent, getConsents)
@@ -407,6 +440,7 @@ accept a consent on a friend's behalf, or mark a voice as `ready`.
 alter table public.users          enable row level security;
 alter table public.friendships    enable row level security;
 alter table public.voices         enable row level security;
+alter table public.voice_scripts  enable row level security;
 alter table public.scam_consents  enable row level security;
 alter table public.scam_scenarios enable row level security;
 alter table public.calls          enable row level security;
@@ -442,6 +476,7 @@ create policy "read scenarios" on public.scam_scenarios
 
 `identity_verifications` (migration `0006`) has RLS on and no policies, so clients cannot read or
 write it at all; `GET /users/me/verification` returns the user's own status through the backend.
+Only the backend can read or write `voice_scripts`, which has RLS enabled with no policies.
 
 Friends cannot read each other's `users` rows through RLS, because policies apply to whole rows and
 would expose onboarding answers. `getFriendsList` returns only the safe fields
@@ -467,7 +502,7 @@ minutes (a newer one may belong to an upload still saving its record).
 
 ## 5. Data retention & deletion (proposal)
 
-- **Delete user** cascades to their friendships, voice, consents, scenarios and the calls they
+- **Delete user** cascades to their friendships, voice scripts, voice, consents, scenarios and the calls they
   received. The backend also deletes their files from Storage. On other users' calls that
   impersonated them, `persona_user_id` and `consent_id` become null and only the `persona_name`
   snapshot remains.
@@ -477,6 +512,8 @@ minutes (a newer one may belong to an upload still saving its record).
   snapshot.
 - **Call recordings**: deleted after 30 days (scheduled job). Results are kept until the user deletes
   them.
+- **Voice scripts**: expire after 10 minutes by default. Requesting a new script prunes the
+  user's rows older than 24 hours.
 - **Voice samples**: kept until the user replaces or deletes their voice
   (`DELETE /api/v1/users/me/voice`, which deletes the files, then the row, then older leftovers;
   it can be repeated until it succeeds). A file left by a failed request is deleted on the user's
@@ -494,9 +531,9 @@ the frontend calls Supabase Auth directly, which writes `auth.users`.
 |---|---|---|
 | `POST VerifyUser` | `users`, `identity_verifications` | `identity_verifications`, `users.verified_at` (when Didit reports an unfinished session was approved) |
 | `GET getVerification` | `users`, `identity_verifications` | `identity_verifications`, `users.verified_at` (when Didit reports a new status) |
-| `POST finishOnboarding` | `users` | `users` (creates the row: `username`, `first_name`/`last_name` copied from Supabase `user_metadata`, privacy policy acceptance, `onboarding_answers`) |
+| `POST finishOnboarding` | `users`, `voices` | `users` (creates the row: `username`, `first_name`/`last_name` copied from Supabase `user_metadata`, privacy policy acceptance, `onboarding_answers`) |
 | `GET getUserInfo` | `users`, `voices` | – |
-| `PUT editUserInfo` | `users` | `users` (not `verified_at`) |
+| `PATCH editUserInfo` | `users`, `voices` | `users` (profile fields) |
 | `POST sendFriendRequest` | `users`, `friendships` | `friendships` |
 | `POST acceptFriendRequest` | `friendships` | `friendships` (addressee only) |
 | `POST declineFriendRequest` | `friendships` | `friendships` (deletes row; addressee only) |
@@ -510,7 +547,8 @@ the frontend calls Supabase Auth directly, which writes `auth.users`.
 | `POST StartCall` | `scam_scenarios`, `scam_consents`, `users` (names; the user's own `onboarding_answers`), `voices`, `friendships` (the user's note) | `scam_consents` (`used_at`), `calls` |
 | `GET GetCallHistory` | `calls`, `call_results` (score/outcome) | `calls` (fails stale calls) |
 | `GET GetCallDetails` | `calls`, `call_results` | `calls` (fails stale calls) |
-| `PUT uploadVoiceSample` | `voices` | Storage, `voices` |
+| `POST issueVoiceScript` | `voice_scripts` | `voice_scripts` (prune, supersede, insert) |
+| `PUT uploadVoiceSample` | `voices`, `voice_scripts` | `voice_scripts` (claim or restore), Storage and `voices` after approval |
 | `GET getVoice` | `voices` | – |
 | `DEL deleteVoice` | `voices` | Storage, `voices` (deletes row) |
 | `POST addScenario` | – | `scam_scenarios` |
@@ -520,3 +558,5 @@ the frontend calls Supabase Auth directly, which writes `auth.users`.
 | Pipeline: report a result | `calls` | `calls`, `call_results` |
 
 ---
+
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.

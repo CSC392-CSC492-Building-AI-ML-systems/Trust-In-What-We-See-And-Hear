@@ -1,3 +1,8 @@
+"""Tests for the profile and onboarding endpoints.
+
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
+"""
+
 import json
 from uuid import UUID
 
@@ -33,6 +38,13 @@ ONBOARDING = {
     "accept_privacy_policy": True,
     "answers": {"age_range": "25-34"},
 }
+APPROVED_VOICE = {
+    "status": "ready",
+    "sample_storage_path": f"{USER_ID}/sample.wav",
+    "script_checked_path": f"{USER_ID}/sample.wav",
+    "script_check_model": "large-v3-turbo/script-match-v1",
+}
+MOCK_APPROVED_VOICE = {**APPROVED_VOICE, "script_check_model": "mock"}
 
 
 def unique_violation(constraint):
@@ -97,13 +109,41 @@ def test_get_profile_marks_verified_users(users_client, supabase_db):
     assert users_client.get("/api/v1/users/me").json()["verified"] is True
 
 
-@pytest.mark.parametrize("voice", [{"status": "ready"}, [{"status": "ready"}]])
-def test_get_profile_includes_voice_status(users_client, supabase_db, voice):
+@pytest.mark.parametrize(("voice", "expected"), [
+    (APPROVED_VOICE, "ready"),
+    ([APPROVED_VOICE], "ready"),
+    pytest.param(MOCK_APPROVED_VOICE, "failed", id="mock-approved"),
+])
+def test_get_profile_includes_voice_status(users_client, supabase_db, voice, expected):
     row = {**PROFILE_ROW, "voice": voice}
     supabase_db.handler = lambda request: httpx.Response(200, json=[row])
     response = users_client.get("/api/v1/users/me")
-    assert response.json()["voice_status"] == "ready"
-    assert "voice:voices(status)" in supabase_db.requests[0].url.params["select"]
+    assert response.json()["voice_status"] == expected
+    assert (
+        "voice:voices(status,sample_storage_path,script_checked_path,script_check_model)"
+        in supabase_db.requests[0].url.params["select"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("voice", "mock_mode", "expected"),
+    [
+        (None, False, None),
+        ([], False, None),
+        ({"status": "ready", "sample_storage_path": "legacy.wav"}, False, "failed"),
+        (MOCK_APPROVED_VOICE, False, "failed"),
+        (MOCK_APPROVED_VOICE, True, "ready"),
+    ],
+)
+def test_patch_profile_reports_effective_voice_status(
+    application, users_client, supabase_db, voice, mock_mode, expected
+):
+    application.state.settings.voice_check_mock = mock_mode
+    row = {**PROFILE_ROW, "voice": voice}
+    supabase_db.handler = lambda request: httpx.Response(200, json=[row])
+    response = users_client.patch("/api/v1/users/me", json={"preferred_language": "en"})
+    assert response.status_code == 200
+    assert response.json()["voice_status"] == expected
 
 
 def test_get_profile_before_onboarding_is_404(users_client, supabase_db):
@@ -133,6 +173,19 @@ def test_onboarding_creates_profile(users_client, supabase_db):
     assert row["onboarding_answers"] == {"age_range": "25-34"}
     assert row["privacy_policy_version"] == "2026-11"
     assert row["privacy_policy_accepted_at"]
+
+
+@pytest.mark.parametrize(("voice", "expected"), [
+    (None, None),
+    ({"status": "ready"}, "failed"),
+    pytest.param(MOCK_APPROVED_VOICE, "failed", id="mock-approved"),
+])
+def test_onboarding_reports_effective_voice_status(users_client, supabase_db, test_user, voice, expected):
+    test_user.user_metadata = {"display_name": {"first_name": "Alex", "last_name": "Morgan"}}
+    supabase_db.handler = lambda request: httpx.Response(201, json=[{**PROFILE_ROW, "voice": voice}])
+    response = users_client.post("/api/v1/users/me/onboarding", json=ONBOARDING)
+    assert response.status_code == 201
+    assert response.json()["voice_status"] == expected
 
 
 @pytest.mark.parametrize(

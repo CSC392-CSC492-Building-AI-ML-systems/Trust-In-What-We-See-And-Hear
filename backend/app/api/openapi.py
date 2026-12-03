@@ -1,4 +1,7 @@
-"""API-wide documentation shown on the /docs page."""
+"""API-wide documentation shown on the /docs page.
+
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
+"""
 
 API_DESCRIPTION = """
 Backend API for Trust In What We See And Hear.
@@ -36,7 +39,9 @@ implemented. Every other `/api/v1` operation currently returns
 
 1. Sign up or sign in with Supabase Auth, then complete onboarding (which
    creates your profile) and identity verification.
-2. Record and upload a reference sample of your own voice.
+2. Request a script from `POST /api/v1/users/me/voice/script`. Read it aloud
+   and send the recording, `script_id` and `owner_consent` as multipart fields
+   to `PUT /api/v1/users/me/voice`.
 3. Add friends.
 4. Request consent from a friend to use their profile and voice. Once they
    accept, the consent can be used for one call, until it expires.
@@ -92,9 +97,9 @@ OPENAPI_TAGS = [
     {
         "name": "Voice",
         "description": (
-            "The current user's voice reference sample. The voice pipeline clones the "
-            "voice from it for calls that friends start with the user's consent. "
-            "Samples are stored privately and are never sent back to a client."
+            "The current user's enrollment script and voice reference sample. The sample "
+            "is stored privately after the pipeline checks it against the script. Calls "
+            "use samples approved by the real pipeline, with the user's consent."
         ),
     },
     {

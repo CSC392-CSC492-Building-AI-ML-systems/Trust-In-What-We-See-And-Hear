@@ -46,6 +46,40 @@ Copy `.env.example` to `.env` and set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`
 `SUPABASE_SECRET_KEY`; without them, protected routes return `503`.
 See [docs/authentication.md](../docs/authentication.md) for Supabase setup and the frontend flow.
 
+## Voice enrollment
+
+1. Call `POST /api/v1/users/me/voice/script` for an `id`, `text` and `expires_at`.
+   It uses up any previous unused script. The default expiry is 10 minutes. The API prunes the
+   user's scripts older than 24 hours on issuance and allows 10 scripts per hour by default.
+   Concurrent requests can briefly exceed the hourly limit.
+2. Read the script aloud and send multipart fields `audio`, `script_id` and
+   `owner_consent=true` to `PUT /api/v1/users/me/voice`. The backend checks the same
+   tidied WAV it will store. A match at or above the configured score saves the sample
+   with approval tied to its Storage path.
+
+Invalid audio leaves the script available. A mismatch (`400 script_mismatch`) uses it
+up and keeps the old voice. Unknown, expired, used or other users' scripts get the same
+`409 script_unusable` response. If the pipeline check is unavailable, the backend tries
+once to restore the claim. A newer unused script can prevent restoration. Cancellation,
+an uncertain claim and a save failure after a pass can leave the script used. Deleting an
+existing voice during a check makes the replacement return `409 voice_changed`. An upload
+that found no voice before its check can still save its checked sample after a deletion,
+even if the deletion removed a newer sample. Wait for all uploads to finish before deleting,
+then refresh voice status.
+
+Set `PIPELINE_HTTP_URL` to the pipeline's bare HTTPS origin and set
+`PIPELINE_BACKEND_SECRET` to the same secret as the pipeline. For local mock enrollment,
+set `VOICE_CHECK_MOCK=true` and use an HTTP(S) origin on `localhost`, `127.0.0.1`,
+`::1` or `pipeline`. The backend sends the bearer only in real mode. With no origin,
+or no secret in real mode, issuance and upload return `503 voice_check_unavailable`.
+See `.env.example` for the score, script lifetime, hourly limit and timeout settings.
+
+Profiles and voice status responses ask users with old, unchecked samples to record
+again. Calls use the default voice when the sample lacks real approval, including when
+the mock approved it. What the check does and doesn't prove, and the frontend handoff, are in
+the [voice script check guide](../docs/voice-script-check.md). The request format and service
+limits are in [the pipeline contract](../voice-pipeline/BACKEND.md#5-checking-an-enrollment-recording-post-voice-check).
+
 ## Structure
 
 ```text
@@ -54,7 +88,9 @@ app/main.py         Application factory
 app/core/           Configuration, authentication, and shared errors
 app/api/            Router registration, health, and shared schemas
 app/modules/        Feature routers and request/response schemas
-app/integrations/   External service placeholders
+app/integrations/   External service clients
 tests/              Automated testing with pytest
 ```
+
+AI-assisted changes (written with Codex and Claude Code), cited per the CSC398 AI policy.
 
