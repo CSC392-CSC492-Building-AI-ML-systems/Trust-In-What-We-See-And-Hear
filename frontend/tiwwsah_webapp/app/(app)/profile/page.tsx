@@ -4,6 +4,7 @@ import {useState, useEffect} from "react";
 import {apiFetch} from "../../../lib/api-fetch";
 import {apiFromData} from "../../../lib/api-fromdata";
 import VoiceRecorder from "./voiceTraining";
+import {OnboardingForm} from "./editOnboarding";
 
 // AI-assisted code (written with ChatGPT), cited per the CSC398 AI policy.
 
@@ -59,7 +60,7 @@ export default function ProfilePage() {
     function updateProfile() {
         return (
             <div className="info_container">
-
+                <OnboardingForm isEditing={true}/>
             </div>);
     }
 

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {apiFetch} from "../../../lib/api-fetch";
-import {apiFromData} from "../../../lib/api-fromdata";
 
 // AI-assisted code (written with ChatGPT), cited per the CSC398 AI policy.
 
@@ -20,7 +19,11 @@ type RecordingStatus =
 // -------------------------------------
 
 async function uploadVoiceSample(audioBlob: Blob) {
+    const [scriptId, setScriptId] = useState("");
+    //const [script, setScript] = useState("");
+
     const formData = new FormData();
+    //const scriptData = new FormData();
 
     const extension = audioBlob.type.includes("mp4")
         ? "mp4"
@@ -34,32 +37,64 @@ async function uploadVoiceSample(audioBlob: Blob) {
         `voice-recording.${extension}`
     );
 
-    formData.append("owner_consent", "true");
+    //scriptData.append("id", scriptId);
+    //scriptData.append("text", script);
+    //scriptData.append("expires_at", "");
 
-    // TODO: DOUBLE CHECK RETURNED AUDIO
-    const response = await apiFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/users/me/voice`,
+    //const response = await apiFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/users/me/voice/script`,
+    //    "POST", scriptData);
+
+    //if (!response.ok) {
+        //const text = await response.text();
+
+        //throw new Error(
+            //`Upload failed (${response.status}): ${text}`
+       //);
+    //}
+
+    //setScriptId(response.scriptId);
+    //setScript(response.script);
+
+    formData.append("owner_consent", "true");
+    formData.append("script_id", scriptId);
+    // TODO: Invalid hook call is currently getting printed
+    const r = await apiFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/users/me/voice`,
         "PUT", formData);
 
-    if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Upload failed (${response.status}): ${errorText}`);
+    if (!r.ok) {
+        const errorText = await r.text();
+        if (r.status == 503){
+            throw new Error(`Upload failed (${r.status}): Supabase is temporarily unavailable`);
+        }
+        else if (r.status == 400){
+            throw new Error(`Upload failed (${r.status}): The audio is either too short, too long, or too quiet`);
+        }
+        else if (r.status == 429){
+            throw new Error(`Upload failed (${r.status}): Another upload is in progress`);
+        }
+        else if (r.status == 409){
+            throw new Error(`Upload failed (${r.status}): Profile doesn't exist or Another upload occurred simultaneously`);
+        }
+        else{
+            throw new Error(`Upload failed (${r.status}): ${errorText}`);
+        }
         //throw new Error("Unable to load profile");
     }
 
-    const responseText = await response.text();
+    const rText = await r.text();
 
-    console.log("Response status:", response.status);
-    console.log("Response body:", responseText);
+    console.log("Response status:", r.status);
+    console.log("Response body:", rText);
 
-    if (!response.ok) {
-        const responseText = await response.text();
+    if (!r.ok) {
+        const responseText = await r.text();
 
         throw new Error(
-            `Upload failed (${response.status}): ${responseText}`
+            `Upload failed (${r.status}): ${responseText}`
         );
     }
 
-    return responseText ? JSON.parse(responseText) : null;
+    return rText ? JSON.parse(rText) : null;
 }
 
 // -------------------------------------
