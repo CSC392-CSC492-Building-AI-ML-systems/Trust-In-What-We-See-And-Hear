@@ -14,9 +14,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   ROOT,
+  checkCompose,
   checkDocker,
   checkNode,
-  fail,
   loadRootEnv,
   npm,
   parseOptions,
@@ -26,8 +26,6 @@ import {
   step,
   supabaseStatus,
 } from "./lib.mjs";
-
-const MIN_COMPOSE = [2, 25];
 
 checkNode();
 const { demoData } = parseOptions();
@@ -52,16 +50,3 @@ run("docker", ["compose", "up", "--build", "--watch", "--force-recreate"], {
     SUPABASE_SECRET_KEY: status.SECRET_KEY,
   },
 });
-
-function checkCompose() {
-  const required = `Docker Compose ${MIN_COMPOSE.join(".")} or newer is required`;
-  const version = run("docker", ["compose", "version", "--short"], {
-    capture: true,
-    allowFailure: true,
-  });
-  if (version === null) fail(`${required}.`);
-  const [major, minor] = version.trim().replace(/^v/, "").split(".").map(Number);
-  if (major < MIN_COMPOSE[0] || (major === MIN_COMPOSE[0] && minor < MIN_COMPOSE[1])) {
-    fail(`${required} (found ${version.trim()}).`);
-  }
-}

@@ -4,7 +4,7 @@
 // process.execPath, because Windows cannot spawn npm.cmd/npx.cmd directly, and a shell would make
 // quoting depend on the OS. Paths with spaces are passed as `cwd`, never interpolated.
 //
-// AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+// AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI policy.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -113,7 +113,7 @@ export function run(command, args, { cwd = ROOT, env, capture = false, allowFail
  * Fail with a clear message if one of `ports` (name -> port) is taken, rather than leaving a server
  * to die with an OS error such as WinError 10013 while the others run on.
  */
-export async function checkPortsFree(ports) {
+export async function checkPortsFree(ports, extraHint = "") {
   const entries = Object.entries(ports);
   for (const [i, [name, value]] of entries.entries()) {
     const other = entries.slice(i + 1).find(([, v]) => Number(v) === Number(value));
@@ -149,9 +149,25 @@ export async function checkPortsFree(ports) {
           : `Stop whatever is using it, or set ${name} in a root .env (see .env.example).`;
       fail(
         `Port ${value} is in use or reserved. ${fix} If it is \`npm run docker\`'s containers, run ` +
-          "`docker compose down`.",
+          "`docker compose down`." + (extraHint ? ` ${extraHint}` : ""),
       );
     }
+  }
+}
+
+const MIN_COMPOSE = [2, 25];
+
+/** Fail unless Docker Compose is new enough for the Compose files (`!reset`, `!override`, watch). */
+export function checkCompose() {
+  const required = `Docker Compose ${MIN_COMPOSE.join(".")} or newer is required`;
+  const version = run("docker", ["compose", "version", "--short"], {
+    capture: true,
+    allowFailure: true,
+  });
+  if (version === null) fail(`${required}.`);
+  const [major, minor] = version.trim().replace(/^v/, "").split(".").map(Number);
+  if (major < MIN_COMPOSE[0] || (major === MIN_COMPOSE[0] && minor < MIN_COMPOSE[1])) {
+    fail(`${required} (found ${version.trim()}).`);
   }
 }
 
@@ -217,11 +233,29 @@ export function supabaseStatus(cli) {
   return status;
 }
 
+/**
+ * Fail unless `docker info` reaches a running engine. A missing `docker` command and an engine that
+ * cannot be reached get different messages, and the second shows Docker's own error, which names
+ * the socket or context it tried.
+ */
 export function checkDocker() {
-  if (!has("docker", ["info"])) {
+  const result = spawnSync("docker", ["info"], {
+    stdio: ["ignore", "ignore", "pipe"],
+    encoding: "utf8",
+  });
+  if (result.error?.code === "ENOENT") {
     fail(
-      "Docker is not running (the local Supabase stack runs in Docker). " +
-        "Start Docker Desktop, or the Docker daemon, and try again.",
+      "`docker` was not found on this terminal's PATH. Install Docker Desktop, or if it is " +
+        "installed, see \"`docker` was not found\" under Troubleshooting in README.md.",
+    );
+  }
+  if (result.error || result.status !== 0) {
+    const detail = (result.stderr || result.error?.message || "").trim();
+    if (detail) console.error(`\n${detail}`);
+    fail(
+      "Docker is not running, or this terminal cannot reach it (`docker info` failed; its error " +
+        "is above). Start Docker Desktop, or the Docker daemon, and try again. If it is running, " +
+        "see \"Docker is not running\" under Troubleshooting in README.md.",
     );
   }
 }

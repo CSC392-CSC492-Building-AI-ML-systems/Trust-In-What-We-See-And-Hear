@@ -197,6 +197,76 @@ the frontend at the new backend port. A frontend you start on its own reads the 
   from before `npm run setup` existed. `npm run dev` warns about this when it starts. Delete the
   file and run `npm run setup` again.
 - **"Docker is not running"**: start Docker Desktop, or the Docker daemon on Linux, and run the
-  command again.
+  command again. If Docker Desktop is running, wait until its window says the engine is running,
+  and accept any license or setup screen it shows. Docker's own error, printed just above, says
+  which socket or context it tried. `docker context use desktop-linux` (on macOS or Linux) and
+  unsetting `DOCKER_HOST` point the CLI back at Docker Desktop.
+- **"`docker` was not found"**: this terminal's `PATH` has no `docker`, even if another terminal
+  finds it. A terminal reads `PATH` only when it opens, so quit the terminal app, or the editor it
+  runs in, and reopen it after installing Docker. On macOS, closing the window is not enough: use
+  Cmd+Q. If it is still missing, set Docker Desktop's Settings → Advanced to "System", or add
+  `export PATH="$HOME/.docker/bin:$PATH"` to `~/.zprofile`.
+
+## Demo with the hosted Supabase and the real pipeline
+
+You need running Docker with Compose 2.25 or newer, Node.js 22.13 or newer,
+[uv](https://docs.astral.sh/uv/getting-started/installation/) 0.9 or newer, and the OpenSSH
+client (`ssh` and `ssh-keygen`) on PATH. Get the team's RunPod API key with
+permission to rent and terminate pods. Copy `.env.hosted.example` to
+the gitignored root `.env.hosted` and fill in the hosted project's URL and keys,
+and the Didit API key and workflow ID. New users must verify their identity before
+they can use the app. Without the Didit settings the demo warns and still runs, but
+only accounts that are already verified can use it. A Didit Sandbox
+key lets each user approve their own check, but the hosted database then records
+them as verified like any real check, and they are not asked again with a Live key.
+In the hosted project's Auth settings, allow the redirect URL
+`http://localhost:3000/**`.
+
+**Accounts for people outside the team.** Supabase's built-in email sender only
+sends to members of the project's Supabase team, and only a few emails an hour.
+Anyone else who signs up gets "Email address not authorized". Before people
+outside the team (TAs, for example) use the demo, do one of these:
+
+- Create their accounts beforehand. In the Supabase dashboard, go to
+  Authentication, then Users, then Add user, and tick Auto Confirm User; no email
+  is sent. Onboarding takes the user's first and last name from their sign-up
+  details, which that form does not set, so then add them in the SQL Editor:
+
+  ```sql
+  update auth.users
+  set raw_user_meta_data = raw_user_meta_data || '{"first_name": "Ada", "last_name": "Lovelace"}'
+  where email = 'ta@example.com';
+  ```
+- Set up a custom SMTP sender in the project's Auth settings. They can then sign
+  up themselves.
+
+The demo runs on the Python 3.14 that uv provides, the same as the backend.
+Without uv, the command offers to install it (`--yes` installs it without
+asking).
+
+From the repository root:
+
+```bash
+npm run demo
+```
+
+The frontend runs on port 3000. The backend uses `BACKEND_PORT` from the root
+`.env` (default 8000), and the GPU pod reaches it through a Cloudflare quick
+tunnel running in Docker. The command asks you to confirm the hourly GPU
+price before renting (`--yes` skips the question). Billing starts at rental. Start about 25 minutes before
+the demo to allow for setup. Once setup has started, the pod stops itself
+after 30 minutes without a call. Keep gaps between calls under 30 minutes or
+pass `--idle-minutes`.
+
+`npm run demo` accepts `--engine`, `--llm`, `--max-price`, `--gpu`,
+`--community`, `--idle-minutes`, and `--yes`. The default engine, Drama, needs an
+80 GB GPU; Ming and Chatterbox fit on 48 GB, which costs less. GPU order considers
+stock as well as price. Use `--engine`, `--max-price` or `--gpu` to control cost.
+For example, `npm run demo -- --engine ming --max-price 1` uses Ming and pays at
+most $1 an hour.
+
+Ctrl+C terminates the pod, closes the tunnel and stops the Docker services.
+A dropped tunnel ends the demo. Wait for the `Hosted demo cleanup finished`
+message before closing the window, even if the prompt has already returned.
 
 AI-assisted changes (written with Codex and Claude Code), cited per the CSC398 AI policy.

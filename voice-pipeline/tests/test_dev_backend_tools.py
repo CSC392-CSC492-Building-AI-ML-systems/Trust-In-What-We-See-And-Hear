@@ -5,6 +5,7 @@ AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI p
 
 import http.server
 import importlib.util
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -89,18 +90,33 @@ def test_the_tunnel_address_is_read_from_cloudflareds_output():
         "2026-11-23T19:00:02Z INF |  https://quiet-river-1234.trycloudflare.com  |",
     ])
     assert tunnels.tunnel_address(lines) == "https://quiet-river-1234.trycloudflare.com"
-    with pytest.raises(tunnels.TunnelError):
-        tunnels.tunnel_address(iter(["ERR failed to request quick Tunnel"]))
+    with pytest.raises(tunnels.TunnelError, match="last output:\n  ERR failed to request quick Tunnel"):
+        tunnels.tunnel_address(iter(["ERR failed to request quick Tunnel\n", "\n"]))
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_the_tunnel_reads_the_address_from_merged_output_and_keeps_draining(stream):
+    address = "https://quiet-river-1234.trycloudflare.com"
+    command = [sys.executable, "-u", "-c", (
+        f"import sys; print({address!r}, file=sys.{stream}); "
+        "print('x' * (256 * 1024))"
+    )]
+    tunnel = tunnels.Tunnel("backend")
+    try:
+        assert tunnel.start(command) == address
+        assert tunnel.process.wait(timeout=5) == 0
+    finally:
+        tunnel.stop()
 
 
 def test_tunnels_print_the_pod_settings_for_calls_and_enrollment(capsys, monkeypatch):
     class FakeTunnel:
-        def __init__(self, name, port):
-            self.name, self.port = name, port
+        def __init__(self, name):
+            self.name = name
             self.address = "https://backend.trycloudflare.com"
             self.process = self
 
-        def start(self, cloudflared):
+        def start(self, command):
             pass
 
         def poll(self):
