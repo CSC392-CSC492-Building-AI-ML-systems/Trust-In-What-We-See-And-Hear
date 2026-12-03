@@ -60,7 +60,7 @@ function getSavedAnswers(data: any): SavedAnswers {
     return data.answers ?? data.onboarding_answers ?? {};
 }
 
-export function OnboardingForm({ isEditing = false, }: { isEditing?: boolean; }) {
+export function OnboardingForm({ isEditing = false, onFinish,}: { isEditing?: boolean; onFinish: () => void;}) {
     const router = useRouter();
 
     const [isContinuing, setIsContinuing] = useState(false);
@@ -128,7 +128,7 @@ export function OnboardingForm({ isEditing = false, }: { isEditing?: boolean; })
                     throw new Error("Unable to update profile.");
                 }
 
-                setIsContinuing(false);
+                onFinish();
                 router.refresh();
                 return;
             }
@@ -280,6 +280,11 @@ export function OnboardingForm({ isEditing = false, }: { isEditing?: boolean; })
             )}
 
             <div className="onboarding-actions">
+                <div className="spacing">
+                <button type="submit">
+                    {isContinuing ? "Canceling..." : isEditing ? "Cancel" : "Cancel & Retract"}
+                </button>
+                </div>
                 <button type="submit" disabled={isContinuing}>
                     {isContinuing
                         ? "Saving..."

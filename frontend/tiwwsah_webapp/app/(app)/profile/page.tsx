@@ -16,7 +16,6 @@ export default function ProfilePage() {
     const[loaded, isLoaded] = useState(false);
     const[editing, isEditing] = useState(false);
     const[clicked, Clicked] = useState(false);
-    const[profile, setProfile] = useState({ username: "", firstName:"", lastName:"" });
     const empty = "Loading...";
 
     async function loadUser() {
@@ -31,7 +30,6 @@ export default function ProfilePage() {
             isVerified(data.verified);
             setFirstName(data.first_name);
             setLastName(data.last_name);
-            setNewInfo();
             isLoaded(true);
         }
         catch(ex){
@@ -46,21 +44,11 @@ export default function ProfilePage() {
 
     useEffect(() => { loadUser(); }, []);
 
-    function setNewInfo(){
-        setProfile({username: username, firstName: firstName, lastName: lastName});
-        isEditing(false);
-    }
-
-    function revertChanges(){
-        setUserName(profile.username);
-        setFirstName(profile.firstName);
-        setLastName(profile.lastName);
-    }
-
     function updateProfile() {
         return (
             <div className="info_container">
-                <OnboardingForm isEditing={true}/>
+                <OnboardingForm isEditing={true}
+                                onFinish={() => isEditing(false)}/>
             </div>);
     }
 

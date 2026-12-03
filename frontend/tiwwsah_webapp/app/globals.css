@@ -838,6 +838,10 @@ fieldset.onboarding-field { min-width: 0; margin: 0; padding: 0; border: 0; }
 
 .video_buttons:disabled { cursor: not-allowed; opacity: .62; }
 
+.spacing{
+  padding-right: 10px;
+}
+
 /* Voice script check: follows the shared card, alert and consent patterns above (AI-assisted, written with Claude Code, cited per the CSC398 AI policy). */
 .voice_script { margin: 18px 40px; padding: 20px 22px; border: 1px solid var(--line); border-radius: 16px; color: var(--ink); background: var(--white); box-shadow: 0 12px 35px rgba(30,42,86,.05); text-align: left; }
 .voice_script .eyebrow { font-size: 11px; }
