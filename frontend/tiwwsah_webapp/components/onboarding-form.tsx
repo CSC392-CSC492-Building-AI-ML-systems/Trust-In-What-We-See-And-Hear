@@ -1,6 +1,8 @@
 "use client";
 
-import { ArrowRight, ShieldCheck } from "lucide-react";
+// AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+
+import { ArrowRight, AtSign, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api-fetch";
@@ -10,29 +12,10 @@ import {
   noteFieldName,
   ONBOARDING_QUESTIONS,
   type OnboardingQuestion,
-  usernameFromName,
-  withRandomSuffix,
 } from "@/lib/onboarding";
 import { clearPrivacyPolicyAcceptance, hasAcceptedPrivacyPolicy } from "@/lib/privacy-policy";
-import { createClient } from "@/lib/supabase/client";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
-// Attempts at finding a free username before giving up.
-const MAX_USERNAME_ATTEMPTS = 5;
-
-type MaybeNames = { first_name?: unknown; last_name?: unknown };
-
-/** Reads the names saved at sign-up, in either metadata shape. */
-async function getSignUpNames() {
-  const supabase = createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  const metadata = (user?.user_metadata ?? {}) as MaybeNames & { display_name?: MaybeNames };
-  const names = metadata.display_name ?? metadata;
-  return {
-    firstName: typeof names.first_name === "string" ? names.first_name : "",
-    lastName: typeof names.last_name === "string" ? names.last_name : "",
-  };
-}
 
 async function errorCode(response: Response): Promise<string | undefined> {
   try {
@@ -68,43 +51,28 @@ export function OnboardingForm() {
       const formData = new FormData(event.currentTarget);
       const answers = buildOnboardingAnswers(formData);
       const profileFields = buildProfileFields(formData);
+      const username = String(formData.get("username") ?? "").trim();
 
-      // 1. Create the profile row. Retry with a suffix if the username is taken.
-      const { firstName, lastName } = await getSignUpNames();
-      const baseUsername = usernameFromName(firstName, lastName);
-      let username = baseUsername;
-      let created = false;
+      // 1. Create the profile row with the username chosen by the user.
+      const response = await apiFetch(`${API_URL}/api/v1/users/me/onboarding`, "POST", {
+        username,
+        // Accepted on /onboarding/privacy (checked above).
+        accept_privacy_policy: true,
+        answers,
+      });
 
-      for (let attempt = 0; attempt < MAX_USERNAME_ATTEMPTS && !created; attempt++) {
-        const response = await apiFetch(`${API_URL}/api/v1/users/me/onboarding`, "POST", {
-          username,
-          // Accepted on /onboarding/privacy (checked above).
-          accept_privacy_policy: true,
-          answers,
-        });
-
-        if (response.ok) {
-          created = true;
-          break;
-        }
-
+      if (!response.ok) {
         const code = await errorCode(response);
-        if (code === "username_taken") {
-          username = withRandomSuffix(baseUsername);
-          continue;
+        if (code === "username_taken") throw new Error("That username is already taken. Please choose another one.");
+        if (code !== "profile_exists") {
+          if (code === "invalid_names") {
+            throw new Error("Your account is missing a first or last name. Please contact support.");
+          }
+          throw new Error("We couldn’t save your answers. Please try again.");
         }
-        if (code === "profile_exists") {
-          // Already onboarded (e.g. an earlier attempt failed at step 2): just update the profile.
-          created = true;
-          break;
-        }
-        if (code === "invalid_names") {
-          throw new Error("Your account is missing a first or last name. Please contact support.");
-        }
-        throw new Error("We couldn’t save your answers. Please try again.");
+        // Already onboarded (e.g. an earlier attempt failed at step 2): continue
+        // by updating profile fields without trying to create the row again.
       }
-
-      if (!created) throw new Error("We couldn’t create your username. Please try again.");
 
       // 2. Save answers that live in their own `users` columns (e.g. preferred_language).
       if (Object.keys(profileFields).length > 0) {
@@ -126,6 +94,25 @@ export function OnboardingForm() {
   return (
     <form className="onboarding-card" onSubmit={handleSubmit}>
       <div className="onboarding-fields">
+        <label className="onboarding-field onboarding-field-wide">
+          <span>Choose a username</span>
+          <div className="onboarding-control">
+            <AtSign aria-hidden="true" />
+            <input
+              name="username"
+              type="text"
+              autoComplete="username"
+              placeholder="e.g. alex_morgan"
+              minLength={3}
+              maxLength={30}
+              pattern="[a-z0-9_]{3,30}"
+              title="Use 3–30 lowercase letters, numbers, or underscores."
+              spellCheck={false}
+              required
+            />
+          </div>
+          <small className="onboarding-field-help">3–30 characters. Use lowercase letters, numbers, and underscores only.</small>
+        </label>
         {ONBOARDING_QUESTIONS.map((question) => (
           <QuestionField key={question.id} question={question} />
         ))}

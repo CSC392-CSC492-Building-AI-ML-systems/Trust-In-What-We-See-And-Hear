@@ -8,6 +8,7 @@ import {
   BellRing,
   CircleCheck,
   Clock3,
+  Flag,
   LoaderCircle,
   MoreHorizontal,
   NotebookPen,
@@ -50,6 +51,13 @@ type ConsentRequest = {
 
 type Page<T> = { items: T[]; limit: number; offset: number };
 type ApiError = { detail?: { code?: string; message?: string } };
+type ReportResponse = {
+  id: string;
+  reporter_id: string;
+  reported_user_id: string;
+  reason: string;
+  created_at: string;
+};
 type FriendsTab = "friends" | "incoming" | "outgoing";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
@@ -125,6 +133,9 @@ export function FriendsPanel() {
   const [openConsentId, setOpenConsentId] = useState<string | null>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
+  const [reportingFriend, setReportingFriend] = useState<Friend | null>(null);
+  const [reportReason, setReportReason] = useState("");
+  const [reportError, setReportError] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -181,6 +192,9 @@ export function FriendsPanel() {
       if (event.key === "Escape") {
         setOpenMenuId(null);
         setOpenConsentId(null);
+        setReportingFriend(null);
+        setReportReason("");
+        setReportError("");
       }
     }
 
@@ -285,6 +299,34 @@ export function FriendsPanel() {
       setNotice(updated.notes ? `Private note saved for ${displayName(updated)}.` : `Private note cleared for ${displayName(updated)}.`);
     } catch (noteError) {
       setError(noteError instanceof Error ? noteError.message : "Unable to save the private note.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function submitFriendReport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reportingFriend || !reportReason.trim()) return;
+    if (!API_URL) {
+      setReportError("NEXT_PUBLIC_API_URL is not configured.");
+      return;
+    }
+    setBusyAction(`report:${reportingFriend.user_id}`);
+    setReportError("");
+    setNotice("");
+
+    try {
+      const response = await apiFetch(`${API_URL}/api/v1/reports`, "POST", {
+        reported_user_id: reportingFriend.user_id,
+        reason: reportReason.trim(),
+      });
+      await readResponse<ReportResponse>(response);
+      setNotice(`Your report about ${displayName(reportingFriend)} was submitted.`);
+      setReportingFriend(null);
+      setReportReason("");
+      setReportError("");
+    } catch (reportRequestError) {
+      setReportError(reportRequestError instanceof Error ? reportRequestError.message : "Unable to submit this report.");
     } finally {
       setBusyAction("");
     }
@@ -415,6 +457,20 @@ export function FriendsPanel() {
                           <UserMinus aria-hidden="true" />
                           {busyAction === `remove:${friend.user_id}` ? "Removing…" : "Remove friend"}
                         </button>
+                        <button
+                          className="friend-report-menu-item"
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            setReportingFriend(friend);
+                            setReportReason("");
+                            setReportError("");
+                          }}
+                        >
+                          <Flag aria-hidden="true" />
+                          Report user
+                        </button>
                       </div>
                     )}
                   </div>
@@ -446,6 +502,32 @@ export function FriendsPanel() {
             </article>
           ))}</div> : <EmptyList icon={UserPlus} title="No sent requests" description="Requests you send will stay here until they are accepted or declined." />}
       </div>
+
+      {reportingFriend && <div className="report-user-backdrop" role="presentation" onPointerDown={() => {
+        if (busyAction !== `report:${reportingFriend.user_id}`) {
+          setReportingFriend(null);
+          setReportReason("");
+          setReportError("");
+        }
+      }}>
+        <section className="report-user-dialog" role="dialog" aria-modal="true" aria-labelledby="report-user-title" onPointerDown={(event) => event.stopPropagation()}>
+          <button className="report-user-close" type="button" aria-label="Close report form" onClick={() => { setReportingFriend(null); setReportReason(""); setReportError(""); }} disabled={busyAction === `report:${reportingFriend.user_id}`}><X aria-hidden="true" /></button>
+          <span className="report-user-icon"><Flag aria-hidden="true" /></span>
+          <p className="eyebrow">Report user</p>
+          <h2 id="report-user-title">Report {displayName(reportingFriend)}</h2>
+          <p>Tell us why you are reporting this account. A reason is required before you can submit.</p>
+          <form onSubmit={submitFriendReport}>
+            <label htmlFor="report-user-reason">Reason</label>
+            <textarea id="report-user-reason" value={reportReason} onChange={(event) => { setReportReason(event.target.value); setReportError(""); }} rows={5} maxLength={1000} placeholder="Describe the issue…" required autoFocus aria-describedby={reportError ? "report-user-error" : undefined} />
+            <span className="report-user-count">{reportReason.length}/1000</span>
+            {reportError && <p className="report-user-error" id="report-user-error" role="alert">{reportError}</p>}
+            <div className="report-user-actions">
+              <button type="button" onClick={() => { setReportingFriend(null); setReportReason(""); setReportError(""); }} disabled={busyAction === `report:${reportingFriend.user_id}`}>Cancel</button>
+              <button type="submit" disabled={!reportReason.trim() || busyAction === `report:${reportingFriend.user_id}`}>{busyAction === `report:${reportingFriend.user_id}` ? <LoaderCircle className="spin" aria-hidden="true" /> : <Flag aria-hidden="true" />}{busyAction === `report:${reportingFriend.user_id}` ? "Submitting…" : "Submit report"}</button>
+            </div>
+          </form>
+        </section>
+      </div>}
     </section>
   );
 }
