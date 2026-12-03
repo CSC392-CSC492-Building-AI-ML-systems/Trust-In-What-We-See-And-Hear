@@ -25,6 +25,8 @@ services:
       PIPELINE_HTTP_URL: ${PIPELINE_HTTP_URL:-}
       VOICE_CHECK_MOCK: "false"
       PIPELINE_SUPABASE_URL: ""
+      # Only the demo script on the host rents pods; keep the key out of the container.
+      RUNPOD_API_KEY: ""
     networks: !reset []
 
   tunnel:

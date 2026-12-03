@@ -56,6 +56,14 @@ def test_env_requires_the_file_and_all_three_values(hosted, tmp_path):
     hosted.validate_env(file)
 
 
+def test_env_returns_the_runpod_key(hosted, tmp_path):
+    file = tmp_path / ".env.hosted"
+    file.write_text(SETTINGS)
+    assert "RUNPOD_API_KEY" not in hosted.validate_env(file)
+    file.write_text(SETTINGS + "RUNPOD_API_KEY='file-runpod-key' # comment\n")
+    assert hosted.validate_env(file)["RUNPOD_API_KEY"] == "file-runpod-key"
+
+
 def test_env_without_didit_warns_but_is_accepted(hosted, tmp_path, capsys):
     file = tmp_path / ".env.hosted"
     file.write_text(SETTINGS.replace("DIDIT_WORKFLOW_ID=dummy-workflow", "DIDIT_WORKFLOW_ID="))
@@ -195,6 +203,18 @@ def test_refuses_to_touch_existing_team_pod(hosted, session, capsys, status):
     assert session.demo.run() == 1
     assert session.events == ["list pods"]
     assert f"Run {hosted.POD_CMD} stop when the team is done" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("line, expected", [("RUNPOD_API_KEY=file-runpod-key\n", "file-runpod-key"),
+                                            ("RUNPOD_API_KEY=\n", "dummy-key")])
+def test_uses_the_runpod_key_in_env_hosted_before_other_sources(hosted, session, monkeypatch, line, expected):
+    env_file = session.demo.root / ".env.hosted"
+    env_file.write_text(env_file.read_text() + line)
+    keys = []
+    monkeypatch.setattr(hosted.pod, "RunPod", lambda key: keys.append(key) or session.api)
+    session.api.pods = [{"id": "teammate", "status": "RUNNING"}]
+    assert session.demo.run() == 1
+    assert keys == [expected]
 
 
 def test_runs_and_cleans_up_the_recorded_pod(session, capsys):

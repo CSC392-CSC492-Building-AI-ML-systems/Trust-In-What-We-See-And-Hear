@@ -214,7 +214,7 @@ You need running Docker with Compose 2.25 or newer, Node.js 22.13 or newer,
 client (`ssh` and `ssh-keygen`) on PATH. Get the team's RunPod API key with
 permission to rent and terminate pods. Copy `.env.hosted.example` to
 the gitignored root `.env.hosted` and fill in the hosted project's URL and keys,
-and the Didit API key and workflow ID. New users must verify their identity before
+the Didit API key and workflow ID, and the RunPod key. New users must verify their identity before
 they can use the app. Without the Didit settings the demo warns and still runs, but
 only accounts that are already verified can use it. A Didit Sandbox
 key lets each user approve their own check, but the hosted database then records

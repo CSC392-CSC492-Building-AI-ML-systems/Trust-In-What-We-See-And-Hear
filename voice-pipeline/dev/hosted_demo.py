@@ -47,7 +47,8 @@ POD_CMD = pod_command()
 TUNNEL_LOST = "The backend tunnel closed. The pod can no longer reach the backend. Start the demo again."
 
 
-def validate_env(file: Path) -> None:
+def validate_env(file: Path) -> dict[str, str]:
+    """Check .env.hosted and return the settings this script reads from it."""
     try:
         contents = file.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
@@ -58,7 +59,7 @@ def validate_env(file: Path) -> None:
     values = {}
     for line in contents.splitlines():
         key, equals, value = line.partition("=")
-        if equals and key.strip() in (*HOSTED_KEYS, *DIDIT_KEYS):
+        if equals and key.strip() in (*HOSTED_KEYS, *DIDIT_KEYS, "RUNPOD_API_KEY"):
             value = value.strip()
             if value.startswith(("'", '"')):
                 value, quote, _ = value[1:].partition(value[0])
@@ -83,6 +84,7 @@ def validate_env(file: Path) -> None:
         hosted = False
     if not hosted:
         raise pod.PodError("SUPABASE_URL in .env.hosted must be a hosted Supabase HTTP(S) URL.")
+    return values
 
 
 def stop_compose(process: subprocess.Popen) -> None:
@@ -263,8 +265,9 @@ class Demo:
         return ok
 
     def start(self) -> None:
-        validate_env(self.root / ".env.hosted")
-        self.api = pod.RunPod(pod.load_key(False))
+        settings = validate_env(self.root / ".env.hosted")
+        # .env.hosted first; else pod.py's usual sources (environment, saved key file, a prompt).
+        self.api = pod.RunPod(settings.get("RUNPOD_API_KEY") or pod.load_key(False))
         if any(p.get("status") != "TERMINATED" for p in self.api.our_pods()):
             raise pod.PodError(f"A team pod already exists. Run {POD_CMD} stop when the team is done.")
         key = pod.ssh_key()
