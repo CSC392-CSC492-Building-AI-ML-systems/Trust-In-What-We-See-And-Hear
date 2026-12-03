@@ -514,5 +514,4 @@ Family structure: list family members? mom, dad, sibling, dog, etc. a call can c
 neice where they don't have one. it's a good space to tailor it.
 
 get location -> prompt location
-
 */
