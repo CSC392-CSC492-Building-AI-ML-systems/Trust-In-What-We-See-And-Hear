@@ -229,6 +229,9 @@ def test_onboarding_rejects_invalid_requests(users_client, supabase_db, changes)
         {"first_name": "Alex", "last_name": "x" * 51},
         {"first_name": 1, "last_name": "Morgan"},
         {"full_name": "Alex Morgan"},
+        {"display_name": "Alex Morgan"},
+        {"display_name": None},
+        {"display_name": {"first_name": "Alex"}},
     ],
 )
 def test_onboarding_without_valid_names_is_422(
@@ -249,6 +252,26 @@ def test_onboarding_trims_names_and_ignores_other_metadata(
         "last_name": " Morgan",
         "full_name": "Someone Else",
     }
+    supabase_db.handler = lambda request: httpx.Response(201, json=[PROFILE_ROW])
+    response = users_client.post("/api/v1/users/me/onboarding", json=ONBOARDING)
+    assert response.status_code == 201
+    row = json.loads(supabase_db.requests[0].content)
+    assert (row["first_name"], row["last_name"]) == ("Alex", "Morgan")
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        # What the sign-up form saves.
+        {"display_name": {"first_name": " Alex ", "last_name": "Morgan"}},
+        # Valid top-level names are used if `display_name` is not valid.
+        {"display_name": {"first_name": ""}, "first_name": "Alex", "last_name": "Morgan"},
+    ],
+)
+def test_onboarding_reads_names_from_display_name(
+    users_client, supabase_db, test_user, metadata
+):
+    test_user.user_metadata = metadata
     supabase_db.handler = lambda request: httpx.Response(201, json=[PROFILE_ROW])
     response = users_client.post("/api/v1/users/me/onboarding", json=ONBOARDING)
     assert response.status_code == 201

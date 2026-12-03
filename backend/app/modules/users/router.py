@@ -215,10 +215,7 @@ async def finish_onboarding(
     sign-up. Records that the user accepted the current privacy policy. Can only
     be done once per user.
     """
-    try:
-        names = SignUpNames.model_validate(user.user_metadata.get("display_name"))
-    except ValidationError:
-        _invalid_names()
+    names = _sign_up_names(user.user_metadata)
     row = {
         "id": str(user.user_id),
         "username": payload.username,
@@ -239,6 +236,19 @@ async def finish_onboarding(
             _username_taken()
         raise
     return _to_profile(created, allow_mock=request.app.state.settings.voice_check_mock)
+
+
+def _sign_up_names(metadata: dict[str, Any]) -> SignUpNames:
+    """The names from the user's metadata.
+
+    The sign-up form saves them inside `display_name`; they can also be at the top level.
+    """
+    for source in (metadata.get("display_name"), metadata):
+        try:
+            return SignUpNames.model_validate(source)
+        except ValidationError:
+            continue
+    _invalid_names()
 
 
 def _to_profile(row: dict[str, Any], *, allow_mock: bool) -> UserProfileResponse:

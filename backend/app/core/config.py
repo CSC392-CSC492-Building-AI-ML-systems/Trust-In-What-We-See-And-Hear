@@ -4,6 +4,7 @@ AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 from functools import lru_cache
+from uuid import UUID
 
 import httpx
 from pydantic import Field, SecretStr, ValidationInfo, field_validator
@@ -24,6 +25,9 @@ class Settings(BaseSettings):
     supabase_publishable_key: SecretStr | None = None
     # Bypasses Row Level Security. Backend only; never send it to a client.
     supabase_secret_key: SecretStr | None = None
+    # User IDs of the team members who can read reports (app/modules/reports). In an
+    # env file, a JSON list. Empty: nobody can.
+    admin_user_ids: set[UUID] = Field(default_factory=set)
     # Recorded on each profile as the privacy policy version the user accepted.
     privacy_policy_version: str = "2026-11"
     # How long an accepted consent can be used before it expires unused. Each

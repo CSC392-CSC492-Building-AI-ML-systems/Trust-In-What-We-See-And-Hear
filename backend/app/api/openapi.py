@@ -9,8 +9,8 @@ Backend API for Trust In What We See And Hear.
 **Status:** in progress. Authentication (Supabase Auth),
 the current user's profile (`/api/v1/users/me`), identity verification
 (`/api/v1/users/me/verification`) and voice sample
-(`/api/v1/users/me/voice`), friends, consents, scenarios and calls are
-implemented. Every other `/api/v1` operation currently returns
+(`/api/v1/users/me/voice`), friends, consents, scenarios, calls and
+reports are implemented. Every other `/api/v1` operation currently returns
 `501 Not Implemented` once authenticated.
 
 ## Conventions
@@ -101,6 +101,10 @@ OPENAPI_TAGS = [
             "is stored privately after the pipeline checks it against the script. Calls "
             "use samples approved by the real pipeline, with the user's consent."
         ),
+    },
+    {
+        "name": "Reports",
+        "description": "Reporting another user. Only admins (`ADMIN_USER_IDS`) can list reports.",
     },
     {
         "name": "Scenarios",

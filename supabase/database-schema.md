@@ -30,6 +30,7 @@ and the tables only store the storage path.
 | `scam_scenarios` | Built-in and user-created scam scripts the AI pipeline uses | `addScenario`, `removeScenario`, `UpdateScenario` |
 | `calls` | One row per simulated scam call | `GetCallHistory`, `GetCallDetails` |
 | `call_results` | Post-call score, summary and feedback | `GetCallDetails` |
+| `user_reports` | Reports of one user by another, with the reason | `reportUser`, `getReports` |
 
 ### Entity relationships
 
@@ -49,6 +50,8 @@ erDiagram
     scam_consents |o--o{ calls : "authorizes"
     scam_scenarios |o--o{ calls : "scenario"
     calls ||--o| call_results : "result"
+    users ||--o{ user_reports : "makes report"
+    users ||--o{ user_reports : "is reported in"
 ```
 
 ### How a call is authorized
@@ -398,6 +401,29 @@ create table public.call_results (
 );
 ```
 
+### `user_reports` (reportUser, getReports)
+
+One row per report of a user by another (migration `0009`). The reporter comes from the access
+token. A user can report the same person only once.
+
+```sql
+create table public.user_reports (
+  id               uuid primary key default gen_random_uuid(),
+  reporter_id      uuid not null references public.users(id) on delete cascade,  -- who made the report
+  reported_user_id uuid not null references public.users(id) on delete cascade,  -- who is being reported
+  reason           text not null check (char_length(reason) between 1 and 1000),
+  created_at       timestamptz not null default now(),
+  check (reporter_id <> reported_user_id)
+);
+
+-- A user can report the same person only once
+create unique index user_reports_pair_idx on public.user_reports (reporter_id, reported_user_id);
+create index user_reports_reported_user_id_idx on public.user_reports (reported_user_id);
+```
+
+- RLS is on with no policies: only the backend reads or writes it, so a reported user cannot find
+  out who reported them.
+
 ### `updated_at` trigger
 
 `users`, `identity_verifications`, `voices` and `scam_scenarios` have an `updated_at` column. A trigger sets it on every
@@ -477,6 +503,7 @@ create policy "read scenarios" on public.scam_scenarios
 `identity_verifications` (migration `0006`) has RLS on and no policies, so clients cannot read or
 write it at all; `GET /users/me/verification` returns the user's own status through the backend.
 Only the backend can read or write `voice_scripts`, which has RLS enabled with no policies.
+`user_reports` (migration `0009`) is also closed to clients.
 
 Friends cannot read each other's `users` rows through RLS, because policies apply to whole rows and
 would expose onboarding answers. `getFriendsList` returns only the safe fields
@@ -502,8 +529,8 @@ minutes (a newer one may belong to an upload still saving its record).
 
 ## 5. Data retention & deletion (proposal)
 
-- **Delete user** cascades to their friendships, voice scripts, voice, consents, scenarios and the calls they
-  received. The backend also deletes their files from Storage. On other users' calls that
+- **Delete user** cascades to their friendships, voice scripts, voice, consents, scenarios,
+  the calls they received, and the reports they made or were named in. The backend also deletes their files from Storage. On other users' calls that
   impersonated them, `persona_user_id` and `consent_id` become null and only the `persona_name`
   snapshot remains.
 - **Remove friend** deletes the `friendships` row, and with it every consent between the two users
@@ -554,6 +581,8 @@ the frontend calls Supabase Auth directly, which writes `auth.users`.
 | `POST addScenario` | – | `scam_scenarios` |
 | `PUT UpdateScenario` | `scam_scenarios` | `scam_scenarios` (creator only) |
 | `DEL removeScenario` | `scam_scenarios` | `scam_scenarios` (creator only) |
+| `POST reportUser` | `users` | `user_reports` |
+| `GET getReports` (admins only) | `user_reports`, `users` (safe fields) | – |
 | Pipeline: claim a call | `calls`, `voices` | `calls`; signed Storage link to the sample |
 | Pipeline: report a result | `calls` | `calls`, `call_results` |
 

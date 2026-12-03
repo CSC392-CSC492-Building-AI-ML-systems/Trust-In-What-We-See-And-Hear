@@ -43,6 +43,7 @@ Integration settings this relies on (**Project Settings → Integrations → Git
 | `0006_identity_verifications.sql` | `identity_verifications`: each identity verification session started with Didit and its status (backend only, no personal data) |
 | `0007_test_friend_calls.sql` | `calls.is_test`: a test-friend call (made-up friend, default voice), which has no persona and no consent |
 | `0008_voice_script_checks.sql` | Backend-only `voice_scripts` with at most one unused script per user, and the checked sample path and model on `voices` |
+| `0009_user_reports.sql` | `user_reports`: reports of one user by another, with the reason (backend only) |
 
 ## Making a schema change
 
