@@ -38,7 +38,7 @@ while IFS= read -r line || [ -n "$line" ]; do
 done < "$ENV_FILE"
 
 for name in GCP_PROJECT GCP_REGION APP_URL SUPABASE_URL SUPABASE_PUBLISHABLE_KEY \
-            SUPABASE_SECRET_KEY PIPELINE_BACKEND_SECRET; do
+            SUPABASE_SECRET_KEY PIPELINE_BACKEND_SECRET DIDIT_API_KEY DIDIT_WORKFLOW_ID; do
   [ -n "${!name:-}" ] || fail "$name is empty in deploy/.env"
 done
 APP_URL=${APP_URL%/}
@@ -50,7 +50,8 @@ docker info >/dev/null 2>&1 || fail "Docker is not running"
 gc() { gcloud --project "$GCP_PROJECT" --quiet "$@"; }
 
 REGISTRY="$GCP_REGION-docker.pkg.dev/$GCP_PROJECT/$REPOSITORY"
-TAG="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo build)-$(date -u +%Y%m%d%H%M%S)"
+# The images are built from the working tree, so uncommitted changes add -dirty to the tag.
+TAG="$(git -C "$ROOT" describe --always --dirty 2>/dev/null || echo build)-$(date -u +%Y%m%d%H%M%S)"
 
 step "Enabling Cloud Run and Artifact Registry (once per project)"
 gc services enable run.googleapis.com artifactregistry.googleapis.com
@@ -65,7 +66,7 @@ gcloud auth configure-docker "$GCP_REGION-docker.pkg.dev" --quiet >/dev/null
 # deleted on exit.
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-yaml() { printf "%s: '%s'\n" "$1" "${2//\'/\'\'}"; }
+yaml() { local q="'"; printf "%s: '%s'\n" "$1" "${2//$q/$q$q}"; }  # also right on macOS's Bash 3.2
 
 deploy() {  # deploy <service> <image> <port> [gcloud run deploy options...]
   local service=$1 image=$2 port=$3
@@ -87,7 +88,13 @@ if [ -z "${PIPELINE_WS_URL:-}" ]; then
   # One instance: the mock is for trying the app, not for load. A call's WebSocket can stay open
   # up to the 3600 s request timeout (calls end by 600 s).
   deploy "$MOCK_SERVICE" "$MOCK_IMAGE" 8001 --timeout 3600 --memory 512Mi --max-instances 1
-  PIPELINE_WS_URL="wss://$(service_url "$MOCK_SERVICE" | sed 's|^https://||')"
+  MOCK_URL=$(service_url "$MOCK_SERVICE")
+  # The mock has no health route, so any answer but "forbidden" shows it is public. gcloud only
+  # warns ("Setting IAM policy failed") when it can't make a service public.
+  case "$(curl --silent --output /dev/null --write-out '%{http_code}' "$MOCK_URL/")" in
+    401 | 403) fail "the mock pipeline isn't public: $MOCK_URL (deploy/README.md, Troubleshooting)" ;;
+  esac
+  PIPELINE_WS_URL="wss://${MOCK_URL#https://}"
 fi
 
 step "Building and deploying the backend"
@@ -115,7 +122,9 @@ deploy "$API_SERVICE" "$API_IMAGE" 8000 --memory 1Gi --max-instances 3 \
 API_URL=$(service_url "$API_SERVICE")
 
 step "Checking the backend"
-curl --fail --silent --show-error "$API_URL/health" && echo
+curl --fail --silent --show-error "$API_URL/health" ||
+  fail "the backend's health check failed: $API_URL/health (deploy/README.md, Troubleshooting)"
+echo
 
 cat <<EOF
 
@@ -124,5 +133,5 @@ Deployed.
   Call WebSocket: $PIPELINE_WS_URL
   Frontend:       $APP_URL
 
-In Vercel, NEXT_PUBLIC_API_URL must be $API_URL (deploy/README.md, step 4).
+In Vercel, NEXT_PUBLIC_API_URL must be $API_URL (deploy/README.md, step 5).
 EOF

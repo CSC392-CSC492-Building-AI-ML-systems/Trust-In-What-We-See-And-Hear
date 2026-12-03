@@ -38,7 +38,8 @@ The frontend needs no files: Vercel builds it from `frontend/tiwwsah_webapp`.
 - Accounts:
   - **Google Cloud**, with billing enabled (Cloud Run requires it, even within the free tier);
   - **Vercel**, signed in with GitHub, with access to this repository;
-  - access to the team's **Supabase** project.
+  - access to the team's **Supabase** project;
+  - **Didit**, for identity verification (free to sign up).
 - On your computer:
   - [**gcloud**](https://cloud.google.com/sdk/docs/install), the Google Cloud command line;
   - **Docker**, running;
@@ -58,17 +59,36 @@ through the Supabase GitHub integration ([supabase/README.md](../supabase/README
      `deploy/.env`, never in Vercel or anywhere public.
 2. Check **Authentication → Sign In / Providers** and the email templates are set up as in
    [section 1 of docs/authentication.md](../docs/authentication.md).
-3. **Email for real users.** Supabase's built-in email sender only sends a few emails an hour,
-   which isn't enough once you share the link: sign-ups stop getting their confirmation email. Add
-   your own email provider under **Authentication → Emails → SMTP Settings** (for example Resend or
-   SendGrid; both have free plans).
+3. **Set up your own email sender before anyone outside the team signs up.** Supabase's built-in
+   sender only sends to the email addresses of the project's team members; anyone else's sign-up
+   fails with "Email address not authorized". It also sends only a few emails an hour. Add an email
+   provider under **Authentication → Emails → SMTP Settings** (for example Resend or SendGrid; both
+   have free plans). Custom SMTP starts at 30 emails an hour, which can be raised under
+   **Authentication → Rate Limits**.
 
-The Site URL and Redirect URLs are set in step 2, once the frontend has an address.
+The Site URL and Redirect URLs are set in step 3, once the frontend has an address.
 
 Starting from a new Supabase project instead? Apply the schema from the repository root with
 `npx --yes supabase@3.1.0 login`, then `link --project-ref <project-ref>`, then `db push`.
 
-## 2. Create the frontend on Vercel
+## 2. Didit
+
+Every new user verifies their identity after onboarding: the frontend doesn't let them into the
+rest of the app until they have. So Didit is required, not optional.
+
+1. Create the Didit application, the **Basic KYC** workflow and an API key as in
+   ["Setting up Didit"](../backend/app/modules/verification/README.md#setting-up-didit), its
+   steps 1 and 2. The deploy script sets the return URL itself.
+2. Note the API key and the workflow's ID, both from the same environment:
+   - **Sandbox** (`sk_test_…`, free): no real checks run, and Didit's page lets each user pick
+     their own result, so anyone can approve themselves. Fine for trying the deployment or a demo.
+   - **Live** (`sk_live_…`): real ID and face checks, about $0.33 each after the free monthly
+     credit. Use it once real people use the link.
+
+   [Sandbox and live](../backend/app/modules/verification/README.md#sandbox-and-live) has the
+   details.
+
+## 3. Create the frontend on Vercel
 
 1. In Vercel, **Add New → Project**, and import this GitHub repository.
 2. Set **Root Directory** to `frontend/tiwwsah_webapp`. Vercel detects Next.js; leave the build
@@ -79,7 +99,7 @@ Starting from a new Supabase project instead? Apply the schema from the reposito
    |---|---|
    | `NEXT_PUBLIC_SUPABASE_URL` | The Supabase project URL |
    | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | The publishable key |
-   | `NEXT_PUBLIC_API_URL` | `https://placeholder.invalid` for now; step 4 sets it |
+   | `NEXT_PUBLIC_API_URL` | `https://placeholder.invalid` for now; step 5 sets it |
 
 4. **Deploy.** When it finishes, note the production address, such as
    `https://tiwwsah.vercel.app` (**Settings → Domains**). This is the link you share.
@@ -87,7 +107,7 @@ Starting from a new Supabase project instead? Apply the schema from the reposito
    - **Site URL**: the Vercel address;
    - **Redirect URLs**: add the Vercel address followed by `/**`.
 
-## 3. Deploy the backend to Cloud Run
+## 4. Deploy the backend to Cloud Run
 
 1. In the [Google Cloud console](https://console.cloud.google.com), create a project and link a
    billing account to it. Note the **project ID** (not the name).
@@ -110,11 +130,11 @@ Starting from a new Supabase project instead? Apply the schema from the reposito
    |---|---|
    | `GCP_PROJECT` | The project ID |
    | `GCP_REGION` | Leave as `northamerica-northeast1` (Montreal), or [another region](https://cloud.google.com/run/docs/locations) |
-   | `APP_URL` | The Vercel address from step 2 |
+   | `APP_URL` | The Vercel address from step 3 |
    | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` | From step 1 |
    | `PIPELINE_BACKEND_SECRET` | The value `openssl` printed |
    | `PIPELINE_WS_URL` | Leave empty (deploys the mock) |
-   | `DIDIT_API_KEY`, `DIDIT_WORKFLOW_ID` | Leave empty unless you set up [identity verification](#identity-verification) |
+   | `DIDIT_API_KEY`, `DIDIT_WORKFLOW_ID` | From step 2 |
 
    `deploy/.env` holds secrets. Git ignores it; don't share it.
 
@@ -125,29 +145,31 @@ Starting from a new Supabase project instead? Apply the schema from the reposito
    ```
 
    The first run enables Cloud Run and Artifact Registry and takes several minutes. It ends by
-   checking the backend's `/health` and printing the backend's address.
+   checking that both services answer publicly and printing the backend's address. If a check
+   fails, it stops with an error instead of reporting success.
 
-## 4. Connect the frontend to the backend
+## 5. Connect the frontend to the backend
 
 1. In Vercel, **Settings → Environment Variables**: set `NEXT_PUBLIC_API_URL` to the backend address
    the script printed (`https://tiwwsah-api-….run.app`, no trailing slash).
 2. **Deployments → ⋯ → Redeploy** the latest deployment. `NEXT_PUBLIC_*` values are built into the
    frontend, so changing one always needs a redeploy.
 
-## 5. Check it and share it
+## 6. Check it and share it
 
 Open the Vercel address. The quickest check needs one account:
 
 1. Sign up, confirm the email, and finish onboarding.
-2. Under **Scenarios**, create a scenario if there are none.
-3. Under **New Simulation**, pick the test friend ("River"), who needs no consent or voice, choose
+2. Verify your identity when the app asks. With a Sandbox key, choose **Approved** on Didit's
+   page.
+3. Under **Scenarios**, create a scenario if there are none.
+4. Under **New Simulation**, pick the test friend ("River"), who needs no consent or voice, choose
    the scenario and start the call. Allow the microphone when the browser asks.
 
 The Vercel address is now the link to share. A call from a real friend's voice needs both people
-signed up and friends, a voice sample from the friend, and the friend's consent (requested under
-**New Simulation**, accepted under **Friends**). The frontend has no page for uploading a voice
-sample yet: until it does, use `PUT /api/v1/users/me/voice` in the API reference at
-`<backend address>/docs`.
+signed up, verified and friends, a voice sample from the friend (recorded on their profile page,
+from the account card in the sidebar), and the friend's consent (requested under **New
+Simulation**, accepted under **Friends**).
 
 ### What the mock does
 
@@ -170,6 +192,7 @@ works as it would with the real pipeline.
 | A backend setting in `deploy/.env` | `bash deploy/deploy-cloud-run.sh` |
 | A migration | Nothing: merging into `main` applies it |
 | The Vercel address | Update `APP_URL` and rerun the script, and update Supabase's URL Configuration |
+| Didit from Sandbox to Live | Put the Live key and the Live workflow's ID in `deploy/.env` and rerun the script |
 
 Vercel's preview deployments have their own addresses. The backend only accepts browser requests
 from `APP_URL`, so previews can show pages but can't load data.
@@ -178,18 +201,11 @@ Logs: in the Google Cloud console, **Cloud Run → tiwwsah-api → Logs**, or
 `gcloud run services logs read tiwwsah-api --region northamerica-northeast1`. Frontend logs are
 under the Vercel project's **Logs**.
 
-## Identity verification
-
-Identity verification uses [Didit](https://didit.me). Without it, everything else works, and the
-verification page says it's unavailable. To turn it on, create a Didit workflow and key as in
-[backend/app/modules/verification/README.md](../backend/app/modules/verification/README.md), set
-`DIDIT_API_KEY` and `DIDIT_WORKFLOW_ID` in `deploy/.env`, and rerun the script. Use a **Live** key
-for real users: Sandbox lets anyone choose their own result.
-
 ## The real voice pipeline
 
-The real pipeline clones the friend's voice and scores the call, but needs a 48 GB NVIDIA GPU (such
-as an L40S), which costs money every hour it runs. Keeping one running for everyone with the link
+The real pipeline clones the friend's voice and scores the call, but needs a large NVIDIA GPU, which
+costs money every hour it runs: 80 GB (such as an H100) for the default voice engine, Drama, or
+48 GB (such as an L40S) with `--engine ming`. Keeping one running for everyone with the link
 is expensive, so the team rents one only when needed, with `voice-pipeline/dev/pod.py`
 ([guide](../voice-pipeline/dev/POD.md)). To use one with this deployment:
 
@@ -200,10 +216,20 @@ is expensive, so the team rents one only when needed, with `voice-pipeline/dev/p
      python3 voice-pipeline/dev/pod.py start --backend <backend address>
    ```
 
-2. When it's ready, set `PIPELINE_WS_URL=wss://<pod id>-8001.proxy.runpod.net` in `deploy/.env`
-   and rerun the script. Calls now go to the pod.
-3. When you're done, **stop the pod** (`python3 voice-pipeline/dev/pod.py stop`), empty
-   `PIPELINE_WS_URL` and rerun the script to go back to the mock.
+2. When it's ready, point the backend at it. This changes one setting without rebuilding anything:
+
+   ```bash
+   gcloud run services update tiwwsah-api --region northamerica-northeast1 \
+     --update-env-vars PIPELINE_WS_URL=wss://<pod id>-8001.proxy.runpod.net
+   ```
+
+   Calls now go to the pod.
+3. When you're done, **stop the pod** (`python3 voice-pipeline/dev/pod.py stop`), then rerun
+   `bash deploy/deploy-cloud-run.sh` to go back to the mock (it resets every setting to
+   `deploy/.env`).
+
+The pod also stops itself after 30 minutes without a call (`--idle-minutes`). From then on, calls
+fail until you switch back to the mock as in step 3.
 
 ## Costs and limits
 
@@ -214,6 +240,7 @@ is expensive, so the team rents one only when needed, with `voice-pipeline/dev/p
   instance is then billed all the time.
 - **Artifact Registry**: each deployment stores new images. Delete old ones under **Artifact
   Registry → tiwwsah** now and then to stay within the free storage.
+- **Didit**: Sandbox is free. Live checks cost about $0.33 each after the free monthly credit.
 - **Supabase**: the free plan pauses a project after a week without activity; resume it from the
   dashboard.
 - **Secrets**: the backend's settings, including the Supabase secret key, are Cloud Run environment
@@ -225,14 +252,16 @@ is expensive, so the team rents one only when needed, with `voice-pipeline/dev/p
 
 | Problem | Likely cause |
 |---|---|
-| The script stops at `services enable` or `run deploy` with a billing error | Billing isn't linked to the project (step 3.1). |
-| `run deploy` fails on `--allow-unauthenticated` | An organization policy forbids public services, which happens with school or work Google accounts. Use a personal account's project. |
-| Every page that loads data shows an error, and the browser console shows a CORS error | `APP_URL` doesn't exactly match the Vercel address in the browser, or `NEXT_PUBLIC_API_URL` wasn't set and redeployed (step 4). |
+| The script stops at `services enable` or `run deploy` with a billing error | Billing isn't linked to the project (step 4.1). |
+| `run deploy` warns "Setting IAM policy failed", then the script stops because the health check fails or the mock isn't public | The service couldn't be made public: an organization policy forbids it, which happens with school or work Google accounts. Use a personal account's project. |
+| Every page that loads data shows an error, and the browser console shows a CORS error | `APP_URL` doesn't exactly match the Vercel address in the browser, or `NEXT_PUBLIC_API_URL` wasn't set and redeployed (step 5). |
 | Signing in fails, or every request returns 401 | The Supabase URL or keys in Vercel and `deploy/.env` are from different projects, or wrong. |
-| The confirmation email never arrives | Supabase's built-in sender has hit its limit: set up SMTP (step 1.3). |
-| The email link opens a broken page | The Site URL and Redirect URLs in Supabase (step 2.5), or the email templates (step 1.2). |
+| Sign-up fails with "Email address not authorized" | The built-in email sender only sends to the team's addresses: set up SMTP (step 1.3). |
+| The confirmation email never arrives | The email rate limit has been reached: raise it, or set up SMTP (step 1.3). |
+| The email link opens a broken page | The Site URL and Redirect URLs in Supabase (step 3.5), or the email templates (step 1.2). |
+| The verification page says verification is unavailable, or Didit answers `403` | `DIDIT_API_KEY` and `DIDIT_WORKFLOW_ID` are empty, wrong, or from different Didit environments (step 2). |
 | The microphone is blocked | The browser's site permissions; the page itself is always HTTPS. |
-| Starting a call with a friend fails | A step in [Check it and share it](#5-check-it-and-share-it) is missing, such as the consent or the voice sample. The error says which. |
+| Starting a call with a friend fails | A step in [Check it and share it](#6-check-it-and-share-it) is missing, such as the consent or the voice sample. The error says which. |
 | The first request after a while is slow | Cloud Run is starting an instance; see [Costs and limits](#costs-and-limits). |
 
 AI-assisted documentation (written with Claude Code), cited per the CSC398 AI policy.
