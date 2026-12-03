@@ -15,6 +15,9 @@ Settings (environment variables):
                             default 500
     MOCK_RESULT_DELAY       seconds after a call ends before its result is
                             ready, default 3
+    MOCK_VOICE_CHECK_SCORE  enrollment score from 0 to 1, default 0.95
+    MOCK_VOICE_CHECK_ERROR  true returns 503, default false
+    MOCK_VOICE_CHECK_DELAY  seconds to wait before answering, default 1
 
 It also stands in for two backend endpoints, so the frontend can build the
 whole flow: `POST /api/v1/calls` hands out a call ID and the address to
@@ -22,6 +25,7 @@ connect to, and `GET /api/v1/calls/<call_id>` returns a canned result for
 every call that ends (see PROTOCOL.md).
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 import array
@@ -38,6 +42,8 @@ import wave
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 
+from pipeline.voice_check import BUSY_DETAIL, read_request
+
 IN_RATE = 16_000  # microphone audio the client sends
 OUT_RATE = 24_000  # caller audio the server sends
 MAX_SECONDS = int(os.environ.get("MOCK_MAX_SECONDS", "300"))
@@ -48,6 +54,25 @@ SPEECH_RMS = int(os.environ.get("MOCK_SPEECH_RMS", "500"))
 MIN_SPEECH_MS = 300  # shorter sounds are treated as noise
 RESULT_DELAY = float(os.environ.get("MOCK_RESULT_DELAY", "3"))
 MAX_STORED_CALLS = 200
+
+
+def _voice_check_number(name: str, default: str, upper: float = math.inf) -> float:
+    try:
+        value = float(os.environ.get(name, default))
+        if math.isfinite(value) and 0 <= value <= upper:
+            return value
+    except ValueError:
+        pass
+    bounds = "between 0 and 1" if upper == 1 else "greater than or equal to 0"
+    raise ValueError(f"{name} must be a finite number {bounds}")
+
+
+VOICE_CHECK_SCORE = _voice_check_number("MOCK_VOICE_CHECK_SCORE", "0.95", 1)
+VOICE_CHECK_DELAY = _voice_check_number("MOCK_VOICE_CHECK_DELAY", "1")
+_voice_check_error = os.environ.get("MOCK_VOICE_CHECK_ERROR", "false").strip().lower()
+if _voice_check_error not in ("true", "false"):
+    raise ValueError("MOCK_VOICE_CHECK_ERROR must be true or false")
+VOICE_CHECK_ERROR = _voice_check_error == "true"
 
 # Canned results; a call gets one by how many times the user spoke, so a
 # short and a long test call show different screens.
@@ -271,6 +296,15 @@ class Call:
 
 
 app = FastAPI(title="Mock call audio server")
+
+
+@app.post("/voice-check")
+async def voice_check(request: Request) -> dict:
+    await read_request(request)
+    await asyncio.sleep(VOICE_CHECK_DELAY)
+    if VOICE_CHECK_ERROR:
+        raise HTTPException(503, BUSY_DETAIL)
+    return {"score": VOICE_CHECK_SCORE, "model_version": "mock"}
 
 
 @app.websocket("/ws/calls/{call_id}")

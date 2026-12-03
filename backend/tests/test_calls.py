@@ -1,6 +1,7 @@
 """Tests for the call endpoints and the voice pipeline's internal call endpoints.
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 import hashlib
@@ -27,6 +28,12 @@ SECRET = "pipeline-secret"
 PIPELINE = {"Authorization": f"Bearer {SECRET}"}
 TOKEN = "the-token"
 SAMPLE_PATH = f"{FRIEND}/sample.wav"
+APPROVED_VOICE = {
+    "status": "ready",
+    "sample_storage_path": SAMPLE_PATH,
+    "script_checked_path": SAMPLE_PATH,
+    "script_check_model": "large-v3-turbo/script-match-v1",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -590,7 +597,7 @@ def stored_call(**changes):
 def test_claim_call(api, db, storage_requests):
     db.on("GET", "calls", rows(stored_call()))
     db.on("PATCH", "calls", rows({"id": str(CALL_ID)}))
-    db.on("GET", "voices", rows({"status": "ready", "sample_storage_path": SAMPLE_PATH}))
+    db.on("GET", "voices", rows(APPROVED_VOICE))
 
     response = api.post(
         f"/api/v1/internal/calls/{CALL_ID}/claim", json={"token": TOKEN}, headers=PIPELINE
@@ -626,7 +633,7 @@ def test_claim_voice_url_uses_pipeline_supabase_url(application, api, db):
     application.state.settings.pipeline_supabase_url = "https://tunnel.example/"
     db.on("GET", "calls", rows(stored_call()))
     db.on("PATCH", "calls", rows({"id": str(CALL_ID)}))
-    db.on("GET", "voices", rows({"status": "ready", "sample_storage_path": SAMPLE_PATH}))
+    db.on("GET", "voices", rows(APPROVED_VOICE))
 
     response = api.post(
         f"/api/v1/internal/calls/{CALL_ID}/claim", json={"token": TOKEN}, headers=PIPELINE
@@ -662,6 +669,9 @@ def test_claim_with_wrong_used_or_expired_token_is_403(api, db):
         rows(),  # never recorded, or deleted
         rows({"status": "uploaded", "sample_storage_path": None}),
         rows({"status": "failed", "sample_storage_path": SAMPLE_PATH}),
+        rows({"status": "ready", "sample_storage_path": SAMPLE_PATH}),
+        rows({**APPROVED_VOICE, "sample_storage_path": f"{FRIEND}/unchecked-replacement.wav"}),
+        rows({**APPROVED_VOICE, "script_check_model": ""}),
     ],
 )
 def test_claim_without_a_usable_voice_uses_the_default_voice(api, db, storage_requests, voices):
@@ -675,6 +685,20 @@ def test_claim_without_a_usable_voice_uses_the_default_voice(api, db, storage_re
     assert response.json()["voice_url"] is None  # the pipeline's default voice
     assert storage_requests == []
     assert len(db.sent("PATCH", "calls")) == 1  # claimed, not failed
+
+
+@pytest.mark.parametrize("mock_mode", [False, True])
+def test_claim_never_signs_mock_approved_voice(application, api, db, storage_requests, mock_mode):
+    application.state.settings.voice_check_mock = mock_mode
+    db.on("GET", "calls", rows(stored_call()))
+    db.on("PATCH", "calls", rows({"id": str(CALL_ID)}))
+    db.on("GET", "voices", rows({**APPROVED_VOICE, "script_check_model": "mock"}))
+    response = api.post(
+        f"/api/v1/internal/calls/{CALL_ID}/claim", json={"token": TOKEN}, headers=PIPELINE
+    )
+    assert response.status_code == 200
+    assert response.json()["voice_url"] is None
+    assert storage_requests == []
 
 
 def test_claim_after_the_persona_deleted_their_account_fails_the_call(api, db):

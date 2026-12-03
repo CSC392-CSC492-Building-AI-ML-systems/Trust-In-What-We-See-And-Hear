@@ -42,6 +42,7 @@ Integration settings this relies on (**Project Settings → Integrations → Git
 | `0005_calls_pipeline.sql` | `scam_scenarios.ask`; the `calls` columns the voice pipeline needs (claim token hash, context, time limit); each user's private note about a friend (`friendships.requester_notes`/`addressee_notes`), hidden from direct client reads |
 | `0006_identity_verifications.sql` | `identity_verifications`: each identity verification session started with Didit and its status (backend only, no personal data) |
 | `0007_test_friend_calls.sql` | `calls.is_test`: a test-friend call (made-up friend, default voice), which has no persona and no consent |
+| `0008_voice_script_checks.sql` | Backend-only `voice_scripts` with at most one unused script per user, and the checked sample path and model on `voices` |
 | `0009_user_reports.sql` | `user_reports`: reports of one user by another, with the reason (backend only) |
 
 ## Making a schema change
@@ -54,3 +55,5 @@ never reach the database. Add a new file with the next number instead, e.g.
 2. Update `database-schema.md` to match.
 3. Add a row to the table above.
 4. Open a PR. The migration runs when it is merged.
+
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
