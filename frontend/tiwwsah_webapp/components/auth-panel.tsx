@@ -4,6 +4,7 @@ import { ArrowRight, LockKeyhole, ShieldCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
+import { accountProgressPath, getAccountProgress } from "@/lib/account-progress";
 
 type AuthMode = "login" | "register";
 
@@ -97,7 +98,11 @@ export function AuthPanel() {
         }
       }
 
-      router.replace("/verify-identity");
+      const progress = await getAccountProgress();
+      // Next.js may restore this page from its client router cache after a
+      // later sign-out, so clear the pending state before leaving the page.
+      setIsSubmitting(false);
+      router.replace(accountProgressPath(progress));
     } catch {
       setError("Unable to reach the authentication service. Please try again.");
       setIsSubmitting(false);

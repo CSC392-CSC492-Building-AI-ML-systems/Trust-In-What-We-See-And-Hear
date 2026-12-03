@@ -1,6 +1,6 @@
 "use client";
 
-// AI-assisted code (written with Codex), cited per the CSC398 AI policy.
+// AI-assisted code (written with Codex and Claude Code), cited per the CSC398 AI policy.
 
 import { apiFetch } from "@/lib/api-fetch";
 import { formatCallDuration, useCallSession } from "@/components/call-session-provider";
@@ -91,6 +91,14 @@ type ServerMessage = {
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 const PAGE_SIZE = 100;
 const CALL_AMBIENCE_LEVEL = 0.015;
+// Least silence before a piece that starts a new chunk of the reply (a piece
+// with text). Each chunk is voiced separately and ends on a sentence, so when
+// the next chunk is ready early the sentences would otherwise run together.
+const SENTENCE_GAP_SECONDS = 0.15;
+// Speech can move faster than a readable transcript animation. Let the visual
+// text trail each audio chunk slightly instead of flashing every word at once.
+const TRANSCRIPT_PACING_MULTIPLIER = 1.55;
+const MIN_TRANSCRIPT_WORD_INTERVAL_MS = 280;
 const MINIMUM_SUMMARY_BUFFER_MS = 8_000;
 const SUMMARY_POLL_INTERVAL_MS = 1_500;
 const SUMMARY_WAIT_TIMEOUT_MS = 20_000;
@@ -148,7 +156,7 @@ function decodeBase64(value: string) {
   return bytes.buffer;
 }
 
-function MicrophoneWaveform({ muted, stream }: { muted: boolean; stream: MediaStream | null }) {
+function MicrophoneWaveform({ muted, callerSpeaking, stream }: { muted: boolean; callerSpeaking: boolean; stream: MediaStream | null }) {
   const barsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -170,7 +178,7 @@ function MicrophoneWaveform({ muted, stream }: { muted: boolean; stream: MediaSt
         for (let index = 0; index < bars.length; index += 1) {
           const distanceFromCenter = Math.abs(index - center) / Math.max(1, center);
           const frequencyIndex = Math.min(frequencies.length - 1, Math.floor(distanceFromCenter * frequencies.length * 0.7));
-          const strength = muted ? 0 : frequencies[frequencyIndex] / 255;
+          const strength = muted || callerSpeaking ? 0 : frequencies[frequencyIndex] / 255;
           const scale = Math.max(0.16, Math.min(1, 0.16 + strength * 1.45));
           (bars[index] as HTMLElement).style.transform = `scaleY(${scale})`;
           (bars[index] as HTMLElement).style.opacity = `${0.45 + strength * 0.55}`;
@@ -184,11 +192,16 @@ function MicrophoneWaveform({ muted, stream }: { muted: boolean; stream: MediaSt
       source.disconnect();
       void visualContext.close();
     };
-  }, [muted, stream]);
+  }, [callerSpeaking, muted, stream]);
 
   return (
     <div className="microphone-visualizer">
-      <div className={`call-waveform ${!stream ? "call-waveform-idle" : ""}`} ref={barsRef} role="img" aria-label={stream ? "Live microphone audio level" : "Connecting microphone"}>
+      <div
+        className={`call-waveform ${!stream ? "call-waveform-idle" : ""} ${callerSpeaking ? "call-waveform-caller-speaking" : ""}`}
+        ref={barsRef}
+        role="img"
+        aria-label={!stream ? "Connecting microphone" : callerSpeaking ? "Microphone visualization paused while caller speaks" : "Live microphone audio level"}
+      >
         {Array.from({ length: 21 }, (_, index) => <span key={index} />)}
       </div>
       {!stream && <small>Connecting microphone…</small>}
@@ -222,7 +235,12 @@ function LiveTranscript({ messages, localSpeechState }: { messages: TranscriptMe
       >
         {messages.map((message) => (
           <div className={`transcript-message transcript-${message.speaker}-message`} key={message.id}>
-            <small>{message.speaker === "user" ? "You" : "Caller"}</small><p>{message.text}</p>
+            <small>{message.speaker === "user" ? "You" : "Caller"}</small>
+            <p>{message.speaker === "caller"
+              ? message.text.split(/\s+/).filter(Boolean).map((word, index) => (
+                <span className="transcript-token" key={`${message.id}-${index}`}>{word}</span>
+              ))
+              : message.text}</p>
           </div>
         ))}
         {localSpeechState !== "idle" && <div className="transcript-message transcript-user-message transcript-interim">
@@ -250,6 +268,7 @@ function useCallConnection({
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
   const [microphoneStream, setMicrophoneStream] = useState<MediaStream | null>(null);
   const [localSpeechState, setLocalSpeechState] = useState<LocalSpeechState>("idle");
+  const [callerSpeaking, setCallerSpeaking] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
   const inputContextRef = useRef<AudioContext | null>(null);
   const outputContextRef = useRef<AudioContext | null>(null);
@@ -262,6 +281,8 @@ function useCallConnection({
   const speakerRef = useRef(speakerEnabled);
   const endedRef = useRef(false);
   const completionNotifiedRef = useRef(false);
+  const callerSpeakingRef = useRef(false);
+  const transcriptTimersRef = useRef<Set<number>>(new Set());
   const speakingRef = useRef(false);
   const silentFramesRef = useRef(0);
   const onEndedRef = useRef(onEnded);
@@ -293,6 +314,7 @@ function useCallConnection({
     let stream: MediaStream | null = null;
     let socket: WebSocket | null = null;
     let ambienceSource: AudioBufferSourceNode | null = null;
+    const transcriptTimers = transcriptTimersRef.current;
 
     function send(message: object) {
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -308,6 +330,30 @@ function useCallConnection({
         return current.map((message) => message.id === id
           ? { ...message, text: `${message.text} ${cleanText}`.trim() }
           : message);
+      });
+    }
+
+    function revealCallerText(
+      turnId: number,
+      text: string,
+      startsAt: number,
+      duration: number,
+      context: AudioContext,
+    ) {
+      const words = text.trim().split(/\s+/).filter(Boolean);
+      if (!words.length) return;
+      const leadTimeMs = Math.max(0, (startsAt - context.currentTime) * 1_000);
+      const wordIntervalMs = Math.max(
+        MIN_TRANSCRIPT_WORD_INTERVAL_MS,
+        duration * 1_000 / words.length * TRANSCRIPT_PACING_MULTIPLIER,
+      );
+
+      words.forEach((word, index) => {
+        const timer = window.setTimeout(() => {
+          transcriptTimers.delete(timer);
+          if (!disposed) addCallerText(turnId, word);
+        }, leadTimeMs + wordIntervalMs * index);
+        transcriptTimers.add(timer);
       });
     }
 
@@ -350,8 +396,18 @@ function useCallConnection({
       source.start();
     }
 
-    function queueChunk(encodedAudio: string, beginsTurn: boolean): Promise<void> {
-      if (!speakerRef.current || disposed) return Promise.resolve();
+    function queueChunk(
+      encodedAudio: string,
+      beginsTurn: boolean,
+      beginsChunk: boolean,
+      turnId: number,
+      text: string | undefined,
+    ): Promise<void> {
+      if (disposed) return Promise.resolve();
+      if (!speakerRef.current) {
+        if (text) addCallerText(turnId, text);
+        return Promise.resolve();
+      }
 
       let resolvePlayback!: () => void;
       let rejectPlayback!: (reason?: unknown) => void;
@@ -384,12 +440,15 @@ function useCallConnection({
         // chunks to arrive and decode. Without this small prebuffer, Drama's
         // first chunk can finish before its second chunk is ready.
         const earliestStart = outputContext.currentTime + (beginsTurn ? 0.18 : 0.012);
+        // A new chunk keeps a short pause after the previous one. Pieces of
+        // the same chunk (Drama's stream) stay back to back.
         const continuousStart = !beginsTurn && nextPlaybackAtRef.current > 0
-          ? nextPlaybackAtRef.current
+          ? nextPlaybackAtRef.current + (beginsChunk ? SENTENCE_GAP_SECONDS : 0)
           : earliestStart;
         const startAt = Math.max(earliestStart, continuousStart);
         const endAt = startAt + buffer.duration;
         nextPlaybackAtRef.current = endAt;
+        if (text) revealCallerText(turnId, text, startAt, buffer.duration, outputContext);
         source.connect(outputContext.destination);
         source.onended = () => resolvePlayback();
         source.start(startAt);
@@ -424,27 +483,28 @@ function useCallConnection({
       silentGain.connect(inputContext.destination);
       processor.onaudioprocess = (event) => {
         const samples = event.inputBuffer.getChannelData(0);
-        if (mutedRef.current) {
+        if (mutedRef.current || callerSpeakingRef.current) {
           if (speakingRef.current) {
             speakingRef.current = false;
-            setLocalSpeechState("idle");
           }
-          return;
-        }
-        let energy = 0;
-        for (let index = 0; index < samples.length; index += 1) energy += samples[index] * samples[index];
-        const audible = Math.sqrt(energy / samples.length) >= 0.018;
-        if (audible) {
           silentFramesRef.current = 0;
-          if (!speakingRef.current) {
-            speakingRef.current = true;
-            setLocalSpeechState("speaking");
-          }
-        } else if (speakingRef.current) {
-          silentFramesRef.current += 1;
-          if (silentFramesRef.current >= 8) {
-            speakingRef.current = false;
-            setLocalSpeechState("processing");
+          if (mutedRef.current) return;
+        } else {
+          let energy = 0;
+          for (let index = 0; index < samples.length; index += 1) energy += samples[index] * samples[index];
+          const audible = Math.sqrt(energy / samples.length) >= 0.018;
+          if (audible) {
+            silentFramesRef.current = 0;
+            if (!speakingRef.current) {
+              speakingRef.current = true;
+              setLocalSpeechState("speaking");
+            }
+          } else if (speakingRef.current) {
+            silentFramesRef.current += 1;
+            if (silentFramesRef.current >= 8) {
+              speakingRef.current = false;
+              setLocalSpeechState("processing");
+            }
           }
         }
         if (socket?.readyState !== WebSocket.OPEN) return;
@@ -480,6 +540,7 @@ function useCallConnection({
         return;
       }
       if (message.type === "speech_end") {
+        if (callerSpeakingRef.current) return;
         speakingRef.current = false;
         setLocalSpeechState("processing");
         return;
@@ -494,21 +555,41 @@ function useCallConnection({
         return;
       }
       if (message.type === "audio" && message.turn_id !== undefined) {
+        callerSpeakingRef.current = true;
+        setCallerSpeaking(true);
+        speakingRef.current = false;
+        silentFramesRef.current = 0;
         setLocalSpeechState("idle");
-        if (message.text) addCallerText(message.turn_id, message.text);
         if (message.audio) {
           const beginsTurn = queuedTurnRef.current !== message.turn_id;
           queuedTurnRef.current = message.turn_id;
-          const chunkPlayback = queueChunk(message.audio, beginsTurn);
+          const chunkPlayback = queueChunk(
+            message.audio,
+            beginsTurn,
+            Boolean(message.text),
+            message.turn_id,
+            message.text,
+          );
           playbackRef.current = playbackRef.current
             .then(() => chunkPlayback)
             .catch(() => setConnectionError("A caller audio segment could not be played."));
+        } else if (message.text) {
+          addCallerText(message.turn_id, message.text);
         }
         return;
       }
       if (message.type === "turn_done" && message.turn_id !== undefined) {
         const turnId = message.turn_id;
-        playbackRef.current.then(() => send({ type: "played", turn_id: turnId }));
+        const completedTurn = playbackRef.current;
+        completedTurn.then(() => {
+          if (disposed) return;
+          callerSpeakingRef.current = false;
+          setCallerSpeaking(false);
+          speakingRef.current = false;
+          silentFramesRef.current = 0;
+          setLocalSpeechState("idle");
+          send({ type: "played", turn_id: turnId });
+        });
         return;
       }
       if (message.type === "error") {
@@ -549,6 +630,8 @@ function useCallConnection({
     return () => {
       disposed = true;
       window.clearTimeout(connectTimer);
+      transcriptTimers.forEach((timer) => window.clearTimeout(timer));
+      transcriptTimers.clear();
       processor?.disconnect();
       microphoneSource?.disconnect();
       silentGain?.disconnect();
@@ -576,7 +659,7 @@ function useCallConnection({
     notifyEnded("hangup");
   }, [connectionState, notifyEnded]);
 
-  return { connectionState, connectionError, messages, microphoneStream, localSpeechState, hangUp };
+  return { connectionState, connectionError, messages, microphoneStream, localSpeechState, callerSpeaking, hangUp };
 }
 
 function ActiveCallInterface({
@@ -586,6 +669,7 @@ function ActiveCallInterface({
   speakerEnabled,
   onMutedChange,
   onSpeakerChange,
+  onConnected,
   onEnded,
 }: {
   call: ActiveCall;
@@ -594,14 +678,36 @@ function ActiveCallInterface({
   speakerEnabled: boolean;
   onMutedChange: () => void;
   onSpeakerChange: () => void;
+  onConnected: () => void;
   onEnded: (reason: string) => void;
 }) {
-  const { connectionState, connectionError, messages, microphoneStream, localSpeechState, hangUp } = useCallConnection({
+  const { connectionState, connectionError, messages, microphoneStream, localSpeechState, callerSpeaking, hangUp } = useCallConnection({
     call,
     muted,
     speakerEnabled,
     onEnded,
   });
+
+  useEffect(() => {
+    if (connectionState === "connected") onConnected();
+  }, [connectionState, onConnected]);
+
+  if (connectionState === "connecting" && !connectionError) {
+    return (
+      <section className="page active-call-page call-buffer-page" aria-live="polite" aria-busy="true">
+        <div className="call-buffer-card" role="status">
+          <div className="call-buffer-avatar">
+            <span>{call.callerInitials}</span>
+            <LoaderCircle className="spin" aria-hidden="true" />
+          </div>
+          <h1>Connecting…</h1>
+          <div className="call-buffer-progress">
+            <span /><span /><span />
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="page active-call-page">
@@ -611,16 +717,21 @@ function ActiveCallInterface({
 
       <div className="call-interface">
         <main className="call-stage">
-          <div className="call-avatar">{call.callerInitials}</div>
+          <div
+            className={`call-avatar ${callerSpeaking ? "call-avatar-speaking" : ""}`}
+            aria-label={callerSpeaking ? `${call.callerName} is speaking` : call.callerName}
+          >
+            {call.callerInitials}
+            {callerSpeaking && <span className="call-speaking-indicator" aria-hidden="true"><i /><i /><i /></span>}
+          </div>
           <p className="call-role">Simulated caller</p>
           <h2>{call.callerName}</h2>
           <p className="call-scenario">{call.scenario.title}</p>
           <time className="call-timer" aria-label={`Call duration ${formatCallDuration(elapsedSeconds)}`}>{formatCallDuration(elapsedSeconds)}</time>
 
           {connectionError && <p className="call-connection-error" role="alert">{connectionError}</p>}
-          {connectionState === "connecting" && !connectionError && <p className="call-connection-status">Preparing the caller…</p>}
           <LiveTranscript messages={messages} localSpeechState={connectionState === "connected" ? localSpeechState : "idle"} />
-          <MicrophoneWaveform muted={muted} stream={microphoneStream} />
+          <MicrophoneWaveform muted={muted} callerSpeaking={callerSpeaking} stream={microphoneStream} />
 
           <div className="call-controls" aria-label="Call controls">
             <button type="button" className={muted ? "call-control-active" : ""} onClick={onMutedChange} aria-pressed={muted} disabled={connectionState !== "connected"}>
@@ -651,7 +762,7 @@ function ActiveCallInterface({
 
 export function SimulationSetup() {
   const router = useRouter();
-  const { activeCall, elapsedSeconds, startCall, endCall: endActiveCall } = useCallSession();
+  const { activeCall, elapsedSeconds, startCall, startCallTimer, endCall: endActiveCall } = useCallSession();
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [consents, setConsents] = useState<Consent[]>([]);
@@ -843,6 +954,7 @@ export function SimulationSetup() {
         speakerEnabled={speakerEnabled}
         onMutedChange={() => setIsMuted((current) => !current)}
         onSpeakerChange={() => setSpeakerEnabled((current) => !current)}
+        onConnected={startCallTimer}
         onEnded={finishCall}
       />
       {isGeneratingSummary && <section className="summary-generation-page">

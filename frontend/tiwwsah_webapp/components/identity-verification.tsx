@@ -38,7 +38,7 @@ export function IdentityVerification() {
     if (!API_URL) return null;
     const response = await apiFetch(VERIFICATION_URL, "GET");
     if (response.status === 404) {
-      router.replace("/onboarding");
+      router.replace("/onboarding/privacy");
       return null;
     }
     if (!response.ok) {

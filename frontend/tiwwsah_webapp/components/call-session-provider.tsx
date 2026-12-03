@@ -2,13 +2,13 @@
 
 // AI-assisted code (written with Codex), cited per the CSC398 AI policy.
 
-import { createContext, ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 export type ActiveCall = {
   id: string;
   wsUrl: string;
   initialError?: string;
-  startedAt: number;
+  startedAt: number | null;
   callerName: string;
   callerInitials: string;
   scenario: {
@@ -22,6 +22,7 @@ type CallSessionContextValue = {
   activeCall: ActiveCall | null;
   elapsedSeconds: number;
   startCall: (call: Omit<ActiveCall, "startedAt">) => void;
+  startCallTimer: () => void;
   endCall: () => void;
 };
 
@@ -38,22 +39,31 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const [now, setNow] = useState(0);
 
   useEffect(() => {
-    if (!activeCall) return;
+    if (!activeCall?.startedAt) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [activeCall]);
+  }, [activeCall?.startedAt]);
 
-  const elapsedSeconds = activeCall ? Math.max(0, Math.floor((now - activeCall.startedAt) / 1000)) : 0;
+  const elapsedSeconds = activeCall?.startedAt
+    ? Math.max(0, Math.floor((now - activeCall.startedAt) / 1000))
+    : 0;
+  const startCallTimer = useCallback(() => {
+    const startedAt = Date.now();
+    setNow(startedAt);
+    setActiveCall((current) => current && current.startedAt === null
+      ? { ...current, startedAt }
+      : current);
+  }, []);
   const value = useMemo<CallSessionContextValue>(() => ({
     activeCall,
     elapsedSeconds,
     startCall: (call) => {
-      const startedAt = Date.now();
-      setNow(startedAt);
-      setActiveCall({ ...call, startedAt });
+      setNow(0);
+      setActiveCall({ ...call, startedAt: null });
     },
+    startCallTimer,
     endCall: () => setActiveCall(null),
-  }), [activeCall, elapsedSeconds]);
+  }), [activeCall, elapsedSeconds, startCallTimer]);
 
   return <CallSessionContext.Provider value={value}>{children}</CallSessionContext.Provider>;
 }
