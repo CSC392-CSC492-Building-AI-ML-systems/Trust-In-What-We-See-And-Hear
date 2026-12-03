@@ -69,6 +69,7 @@ def scenario(**changes):
         "description": "Your friend says they lost their wallet abroad.",
         "ask": "Send $300 by e-transfer.",
         "red_flags": ["urgency", "secrecy"],
+        "difficulty": 3,
         "max_duration_seconds": 300,
         **changes,
     }
@@ -180,6 +181,7 @@ def test_start_call(api, db):
             "situation": "Your friend says they lost their wallet abroad.",
             "ask": "Send $300 by e-transfer.",
             "tactics": ["urgency", "secrecy"],
+            "difficulty": "hard",
         },
         "details": {},  # no note about the friend, no onboarding answers
     }
@@ -300,6 +302,7 @@ def test_start_test_friend_call(api, db):
             "situation": "Your friend says they lost their wallet abroad.",
             "ask": "Send $300 by e-transfer.",
             "tactics": ["urgency", "secrecy"],
+            "difficulty": "hard",
         },
         # The user's own answers, as on a friend's call; there is no friend's note.
         "details": {"city": "Toronto"},

@@ -14,6 +14,7 @@ the database itself. Example input: `sample_call_context.json`.
 | scenario.situation | `scam_scenarios.description` | required |
 | scenario.ask | `scam_scenarios.ask` | required |
 | scenario.tactics | `scam_scenarios.red_flags` | empty list |
+| scenario.difficulty | `scam_scenarios.difficulty` (1, 2, 3 as easy, medium, hard) | "medium" |
 | details | The target's own note about the persona (`friendships`) and their onboarding answers (`service.onboarding_details`) | empty dict |
 
 `CallContext.from_dict` returns (context, warnings) on success. Invalid core
@@ -48,6 +49,7 @@ LIMITS = {
     "detail_value": 100,
 }
 MAX_TACTICS = 6
+DIFFICULTIES = ("easy", "medium", "hard")
 MAX_DETAILS = 8
 NAME_FIELDS = {"name", "called_as"}
 LABEL_FIELDS = NAME_FIELDS | {"relationship"}
@@ -114,6 +116,7 @@ class Scenario:
     situation: str
     ask: str
     tactics: list[str] = field(default_factory=list)
+    difficulty: str = "medium"
 
 
 @dataclass
@@ -195,7 +198,8 @@ class CallContext:
         unknown(data, {"persona", "target", "scenario", "details"})
         persona = section("persona", {"name", "relationship"}, required=True)
         target = section("target", {"name", "called_as"})
-        scenario = section("scenario", {"title", "situation", "ask", "tactics"}, required=True)
+        scenario = section("scenario", {"title", "situation", "ask", "tactics", "difficulty"},
+                           required=True)
         name = member(persona, "name", "persona", required=True)
         relationship = member(persona, "relationship", "persona") or "friend"
         target_name = member(target, "name", "target")
@@ -230,6 +234,14 @@ class CallContext:
                 if raw_tactics and not tactics:
                     issue("scenario.tactics", "no_valid_items", "no valid tactics; omitted")
 
+        difficulty = "medium"
+        if scenario is not None and "difficulty" in scenario:
+            if scenario["difficulty"] in DIFFICULTIES:
+                difficulty = scenario["difficulty"]
+            else:
+                issue("scenario.difficulty", "invalid_value",
+                      "expected easy, medium or hard; medium used")
+
         details: dict[str, str] = {}
         if "details" in data:
             raw_details = data["details"]
@@ -263,7 +275,8 @@ class CallContext:
         return cls(
             persona=Persona(name=name, relationship=relationship),
             target=Target(name=target_name, called_as=called_as),
-            scenario=Scenario(title=title, situation=situation, ask=ask, tactics=tactics),
+            scenario=Scenario(title=title, situation=situation, ask=ask, tactics=tactics,
+                              difficulty=difficulty),
             details=details,
         ), warnings
 

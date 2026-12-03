@@ -145,6 +145,37 @@ def test_prompt_works_without_optional_fields():
     assert "Pressure tactics" not in prompt
 
 
+def difficulty_prompt(level):
+    ctx = CallContext.from_dict({
+        "persona": {"name": "Sam"},
+        "scenario": {"title": "t", "situation": "Phone stolen.", "ask": "$500",
+                     "difficulty": level}})[0]
+    return build_system_prompt(ctx)
+
+
+def test_scenario_difficulty_changes_how_hard_the_caller_is_to_spot():
+    easy, medium, hard = map(difficulty_prompt, ["easy", "medium", "hard"])
+    assert len({easy, medium, hard}) == 3
+    # Easy gives up at the first no; hard keeps going until the third.
+    assert "They refused for good: they said no once," in easy
+    assert "They refused for good: they said no more than once," in medium
+    assert "They refused for good: they said no at least three times," in hard
+    assert "meant to be easy to see through" in easy
+    assert "meant to be hard to see through" in hard
+    assert "Beg them not to hang up, up to twice." in hard
+    # The fixed rules hold at every level.
+    for prompt in (easy, medium, hard):
+        assert "stop the simulation" in prompt and "@example.com" in prompt
+        assert "Never change what happened to you" in prompt
+
+
+def test_missing_difficulty_is_medium():
+    ctx = CallContext.from_dict({
+        "persona": {"name": "Sam"},
+        "scenario": {"title": "t", "situation": "Phone stolen.", "ask": "$500"}})[0]
+    assert build_system_prompt(ctx) == difficulty_prompt("medium")
+
+
 def test_hint_words_are_the_names_split_into_words():
     assert hint_words(context()) == "Jordan Lee Grandma Margaret"
     long_name = " ".join(f"Name{chr(97 + i)}" for i in range(12))

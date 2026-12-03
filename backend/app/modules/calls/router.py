@@ -50,7 +50,7 @@ router = APIRouter(prefix="/calls", tags=["Calls"])
 CurrentUser = Annotated[AuthenticatedUser, Depends(get_current_user)]
 SupabaseDb = Annotated[SupabaseDatabase, Depends(get_supabase_db)]
 
-SCENARIO_COLUMNS = "id,title,description,ask,red_flags,max_duration_seconds"
+SCENARIO_COLUMNS = "id,title,description,ask,red_flags,difficulty,max_duration_seconds"
 CONSENT_UNUSABLE = (
     "consent_unusable",
     "The consent does not exist, is not yours, is not accepted, was already used or expired.",

@@ -128,6 +128,30 @@ def test_invalid_optional_fields_warn_and_use_documented_fallbacks(data):
             ("target.called_as", "too_long")} <= issues(warnings)
 
 
+@pytest.mark.parametrize("level", ["easy", "medium", "hard"])
+def test_scenario_difficulty_is_kept(data, level):
+    data["scenario"]["difficulty"] = level
+    ctx, warnings = CallContext.from_dict(data)
+    assert ctx.scenario.difficulty == level
+    assert warnings == []
+    assert CallContext.from_dict(ctx.to_dict())[0] == ctx
+
+
+def test_missing_difficulty_is_medium(data):
+    data["scenario"].pop("difficulty", None)
+    ctx, warnings = CallContext.from_dict(data)
+    assert ctx.scenario.difficulty == "medium"
+    assert warnings == []
+
+
+@pytest.mark.parametrize("value", [None, 3, "Hard", "extreme", ["hard"]])
+def test_invalid_difficulty_warns_and_uses_medium(data, value):
+    data["scenario"]["difficulty"] = value
+    ctx, warnings = CallContext.from_dict(data)
+    assert ctx.scenario.difficulty == "medium"
+    assert issues(warnings) == {("scenario.difficulty", "invalid_value")}
+
+
 @pytest.mark.parametrize("value", [None, [], "wrong"])
 def test_invalid_optional_sections_warn(data, value):
     data["target"] = value

@@ -32,6 +32,7 @@ from app.modules.calls.context import CallContext, CallContextValidationError
 from app.modules.calls.schemas import CallResponse, CallSummary
 from app.modules.consents.service import CONSENT_COLUMNS
 from app.modules.friends.service import own_notes
+from app.modules.scenarios.router import DIFFICULTY_NAMES
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +178,9 @@ def _validated_context(
             "situation": scenario["description"],
             "ask": scenario["ask"],
             "tactics": scenario["red_flags"],
+            # Stored as 1 to 3. A missing or unknown level is left out (medium).
+            **({"difficulty": DIFFICULTY_NAMES[scenario["difficulty"]]}
+               if scenario.get("difficulty") in DIFFICULTY_NAMES else {}),
         },
         "details": details,
     }

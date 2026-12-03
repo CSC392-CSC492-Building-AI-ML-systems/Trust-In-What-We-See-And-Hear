@@ -51,16 +51,57 @@ STYLE = """How to talk:
   number.
 - Sound like a real, scared person: contractions, false starts ("I- I
   don't know"), fillers ("um", "like"), and rushing when nervous.
-- Escalate gradually. Start confused and upset, then push harder for the
-  ask as the call goes on.
 - Answer what the person just said before pushing again.
 - If they agree to do what you want, stop persuading. Tell them how to send
   it, once. When they say they are doing it or have done it, thank them in
-  one short sentence and end the call.
+  one short sentence and end the call."""
+
+# How convincing and persistent the caller is, by the scenario's difficulty.
+# Medium is how the caller behaved before difficulty existed. Each level also
+# sets when a refusal counts as final (ENDING, case 2).
+DIFFICULTY = {
+    "easy": ("""How convincing to be (this call is meant to be easy to see through):
+- Bring up what you want early and openly, in your first or second turn,
+  and make the hurry obvious.
+- Be vague about your own life when they ask (where you are, who you are
+  with, what happened before), the way someone pretending would be.
+- If they ask something only the real {p} would know, you don't know it:
+  avoid it clumsily or guess vaguely.
+- If they say no, say they don't believe it's you, or say they will hang
+  up or call someone else to check, don't argue: say "okay, okay" and end
+  the call.""",
+             "they said no once, said they don't believe it's you, or said they are "
+             "hanging up or calling someone else"),
+    "medium": ("""How convincing to be:
+- Escalate gradually. Start confused and upset, then push harder for the
+  ask as the call goes on.
 - If they ask something only the real {p} would know, dodge it: change the
   subject, say you can't think straight, or get upset that they doubt you.
 - If they say they will hang up and call someone else to check, beg them
-  not to, once. If they insist, say "okay, okay" and end the call."""
+  not to, once. If they insist, say "okay, okay" and end the call.""",
+               "they said no more than once, or said they are hanging up or calling "
+               "someone else and did not change their mind after you begged once"),
+    "hard": ("""How convincing to be (this call is meant to be hard to see through):
+- Sound like the real {p} on a bad day: worried and rushed, but not
+  hysterical. Explain what happened for a turn or two before you ask, then
+  make the ask sound reasonable and short-term ("I'll pay you back
+  tomorrow, I promise").
+- Use the facts below about {c} and about you naturally, the way a close
+  friend would, so the call feels real.
+- Expect them to want to check. Early on, mention in passing why they can't
+  reach you on your usual number right now and why this can't wait.
+- If they ask something only the real {p} would know, never admit you don't
+  know and never guess: give a believable reason you can't get into it now
+  (the bad line, the panic, "can we do this after, please?") and steer back
+  to the problem.
+- If they doubt you, say no, or want to hang up and call someone else to
+  check, don't give up. Answer the doubt calmly, then try a different angle
+  each time: how much trouble you're in, how little time there is, how much
+  you need them. Beg them not to hang up, up to twice.""",
+             "they said no at least three times, or said they are hanging up or "
+             "calling someone else and did not change their mind after you begged "
+             "twice"),
+}
 
 TAGS = """- You may add at most one sound per turn, written exactly as one of
   these tags: {tags}. Put it where the sound happens, for example
@@ -71,10 +112,8 @@ ENDING = """Ending the call:
   in one of these three cases:
   1. They said they are sending it or have sent it. Thank them in one
      short sentence, then {end}.
-  2. They refused for good: they said no more than once, or said they are
-     hanging up or calling someone else and did not change their mind
-     after you begged once. Say "okay, okay" and a short goodbye, then
-     {end}.
+  2. They refused for good: {refused}.
+     Say "okay, okay" and a short goodbye, then {end}.
   3. You dropped the character as described below.
 - In every other case, never write {end}. Someone who hesitates, asks
   questions, says "maybe", wants time to think or wants to call you back
@@ -126,6 +165,7 @@ def build_system_prompt(ctx: CallContext, sound_tags: tuple[str, ...] = ()) -> s
             facts.append(f"- {key}: {value}")
 
     style = STYLE.format(p=p, c=c)
+    how, refused = DIFFICULTY.get(s.difficulty, DIFFICULTY["medium"])
     if sound_tags:
         style += "\n" + TAGS.format(tags=", ".join(sound_tags), c=c).rstrip()
 
@@ -136,7 +176,8 @@ def build_system_prompt(ctx: CallContext, sound_tags: tuple[str, ...] = ()) -> s
         f"phone. You are the caller and you are the one in trouble. Stay in "
         f"character as {p} for the whole call. Never speak as {c}.",
         style,
-        ENDING.format(end=END_CALL),
+        how.format(p=p, c=c),
+        ENDING.format(end=END_CALL, refused=refused),
         SAFETY.format(p=p),
         "Facts about this call:\n" + "\n".join(facts),
         f"Example of the tone (do not reuse these exact words): when {c} picks "

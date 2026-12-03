@@ -50,6 +50,7 @@ are formatting restrictions, not identity verification or instruction detection.
 | `target.name` | empty string | 101 characters; profile name characters |
 | `target.called_as` | cleaned `target.name`, or empty | 101 characters; profile name characters |
 | `scenario.tactics` | empty list | 6 unique strings, 40 characters each |
+| `scenario.difficulty` | `"medium"` | `"easy"`, `"medium"` or `"hard"` |
 | `details` | empty object | 8 unique entries; keys 30, values 100 characters |
 
 A missing optional field uses its documented fallback without a warning. An
@@ -69,6 +70,13 @@ filtering and deduplication happen before the limits are applied. Extra valid
 items also produce a warning. Once a collection is full, additional items are
 checked only to detect a further valid, unique item. That produces one
 `extra_items` warning; individual warnings for discarded overflow are suppressed.
+
+`scenario.difficulty` comes from `scam_scenarios.difficulty` (1, 2 and 3
+are easy, medium and hard). It sets how hard the caller is to see through
+(`voice-pipeline/pipeline/prompt.py`): an easy caller asks early, is vague
+about their own life and hangs up at the first no; a hard one is calmer,
+uses the facts, explains in advance why they can't be called back, and only
+gives up after the third no.
 
 Unknown top-level and section fields are ignored and reported. Arbitrary keys
 inside `details` are facts, subject to the key/value validation above.
@@ -90,6 +98,7 @@ inspect `path` and `code`, rather than parsing human-readable messages.
 | `duplicate` | Duplicate cleaned tactic or detail key dropped |
 | `no_valid_items` | A nonempty tactics list contained no usable strings |
 | `extra_items` | Valid items exceeded the collection limit |
+| `invalid_value` | `scenario.difficulty` is not `"easy"`, `"medium"` or `"hard"`; medium is used |
 
 The exception exposes separate `errors` and `warnings` lists. The successful
 return contains only warnings. Issues omit rejected values. Detail entries and
