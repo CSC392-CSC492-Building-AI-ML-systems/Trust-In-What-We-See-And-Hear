@@ -8,6 +8,7 @@ import {
     buildOnboardingAnswers,
     buildProfileFields,
     noteFieldName,
+    parseSavedAnswer,
     ONBOARDING_QUESTIONS,
     type OnboardingQuestion,
     usernameFromName,
@@ -66,13 +67,7 @@ export function OnboardingForm({ isEditing = false, }: { isEditing?: boolean; })
     const [isLoading, setIsLoading] = useState(isEditing);
     const [error, setError] = useState("");
     const [savedAnswers, setSavedAnswers] = useState<SavedAnswers>({});
-
-    // Only require privacy acceptance during initial onboarding.
-    useEffect(() => {
-        if (!isEditing && !hasAcceptedPrivacyPolicy()) {
-            router.replace("/onboarding/privacy");
-        }
-    }, [router, isEditing]);
+    const [savedProfile, setSavedProfile] = useState<Record<string, unknown>>({});
 
     // Load the previously saved answers when editing.
     useEffect(() => {
@@ -80,22 +75,17 @@ export function OnboardingForm({ isEditing = false, }: { isEditing?: boolean; })
 
         async function loadAnswers() {
             try {
-                const response = await apiFetch(
-                    `${API_URL}/api/v1/users/me`,
-                    "GET"
-                );
+                const response = await apiFetch(`${API_URL}/api/v1/users/me`, "GET" );
 
-                if (!response.ok) {
-                    throw new Error("Unable to load profile");
-                }
+                if (!response.ok) { throw new Error("Unable to load profile."); }
 
                 const data = await response.json();
-                setSavedAnswers(data.answers ?? {});
-            } catch (error) {
-                setError("Unable to load your saved answers.");
-            } finally {
-                setIsLoading(false);
+
+                setSavedProfile(data);
+                setSavedAnswers(getSavedAnswers(data));
             }
+            catch (error) { setError("Unable to load your previous answers."); }
+            finally { setIsLoading(false); }
         }
 
         loadAnswers();
@@ -122,19 +112,23 @@ export function OnboardingForm({ isEditing = false, }: { isEditing?: boolean; })
             const profileFields = buildProfileFields(formData);
 
             if (isEditing) {
+                console.log("Submitting profile update");
+                console.log("Editing mode:", isEditing);
+                console.log("Answer keys:", Object.keys(answers));
                 const response = await apiFetch(
                     `${API_URL}/api/v1/users/me`,
                     "PATCH",
                     {
                         ...profileFields,
-                        answers,
+                        onboarding_answers: answers,
                     }
                 );
 
                 if (!response.ok) {
-                    throw new Error("Unable to update profile");
+                    throw new Error("Unable to update profile.");
                 }
 
+                setIsContinuing(false);
                 router.refresh();
                 return;
             }
@@ -259,6 +253,7 @@ export function OnboardingForm({ isEditing = false, }: { isEditing?: boolean; })
                         key={question.id}
                         question={question}
                         answers={savedAnswers}
+                        savedProfile={savedProfile}
                     />
                 ))}
             </div>
@@ -301,9 +296,11 @@ export function OnboardingForm({ isEditing = false, }: { isEditing?: boolean; })
 function QuestionField({
                            question,
                            answers,
+                           savedProfile,
                        }: {
     question: OnboardingQuestion;
     answers: SavedAnswers;
+    savedProfile: Record<string, unknown>;
 }) {
     const Icon = question.icon;
 
@@ -317,13 +314,30 @@ function QuestionField({
         </>
     );
 
-    const savedValue = answers[question.id];
+    const parsedAnswer = parseSavedAnswer(
+        question.profileField
+            ? savedProfile[question.profileField]
+            : answers[question.id]
+    );
+
+    const savedValue = question.profileField
+        ? savedProfile[question.profileField]
+        : answers[question.id];
+
     const savedNote = answers[noteFieldName(question)];
 
     if (question.kind === "multiselect") {
         const selectedOptions = Array.isArray(savedValue)
-            ? savedValue
+            ? savedValue.filter((value) =>
+                question.options.some((option) => option.value === value)
+            )
             : [];
+
+        const savedNote = Array.isArray(savedValue)
+            ? savedValue.find((value) =>
+            !question.options.some((option) => option.value === value)
+        ) ?? ""
+            : "";
 
         return (
             <fieldset className={className}>
@@ -352,7 +366,7 @@ function QuestionField({
                     <NoteInput
                         question={question}
                         note={question.note}
-                        defaultValue={savedNote}
+                        defaultValue={typeof savedNote === "string" ? savedNote : ""}
                     />
                 )}
             </fieldset>
@@ -371,11 +385,25 @@ function QuestionField({
                     placeholder={question.placeholder}
                     maxLength={question.maxLength}
                     required={question.required}
-                    defaultValue={savedValue}
+                    defaultValue={
+                        Array.isArray(savedValue)
+                            ? savedValue.join(", ")
+                            : typeof savedValue === "string"
+                                ? savedValue
+                                : ""
+                    }
                 />
             </label>
         );
     }
+
+    const savedSelectValue =
+        typeof savedValue === "string"
+            ? savedValue.match(/^(.*?)\s+\((.*)\)$/)
+            : null;
+
+    const selectedValue = savedSelectValue ? savedSelectValue[1] : savedValue;
+    const savedSelectNote = savedSelectValue ? savedSelectValue[2] : "";
 
     const field = (
         <label className={className}>
@@ -386,9 +414,7 @@ function QuestionField({
 
                 <select
                     name={question.id}
-                    defaultValue={
-                        typeof savedValue === "string" ? savedValue : ""
-                    }
+                    defaultValue={typeof selectedValue === "string" ? selectedValue : ""}
                     required={question.required}>
                     <option
                         value=""
@@ -417,7 +443,7 @@ function QuestionField({
             <NoteInput
                 question={question}
                 note={question.note}
-                defaultValue={savedNote}/>
+                defaultValue={savedSelectNote}/>
         </div>
     );
 }
@@ -504,15 +530,5 @@ function LimitedInput({
 /*
 
 AI-assisted code (written with ChatGPT), cited per the CSC398 AI policy.
-
-Age range:
-Interests:
-Technological Literacy:
-Industry: The arts, tech, engineering, science, etc.
-Language:
-Family structure: list family members? mom, dad, sibling, dog, etc. a call can come about a
-neice where they don't have one. it's a good space to tailor it.
-
-get location -> prompt location
 
 */
