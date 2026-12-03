@@ -27,6 +27,9 @@ import {
 } from "./lib.mjs";
 
 const UV_VERSION = "0.13.1";
+const MIN_UV_MINOR = 9; // uv 0.9 knows Python 3.14
+const MANUAL_UV = "Install it yourself from https://docs.astral.sh/uv/getting-started/installation/ " +
+  "and run `npm run demo` again.";
 const args = process.argv.slice(2);
 const help = args.includes("--help") || args.includes("-h");
 
@@ -64,82 +67,108 @@ try {
   for (const signal of signals) process.off(signal, ignore);
 }
 
-// The demo script needs Python 3.9 or newer. Without one, uv finds or downloads a Python, which is
-// then run directly: through `uv run`, Ctrl+Break would end Node while Python is still terminating
-// the pod. Without uv either, offer to install it (`--yes` installs it without asking).
+// The demo script runs on the Python 3.14 that uv provides (the backend's version, so a teammate
+// who ran `npm run setup` reuses it), on every machine: system Pythons differ by platform, and on a
+// new Mac `python3` opens an "install developer tools" dialog. The interpreter is then run
+// directly: through `uv run`, Ctrl+Break would end Node while Python is still terminating the pod.
 async function findPython() {
-  const launcher = windows ? "py" : "python3";
-  const probe = spawnSync(launcher, [
-    "-c", "import sys; sys.exit(1) if sys.version_info < (3, 9) else print(sys.executable)",
-  ], { encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
-  if (probe.status === 0 && probe.stdout.trim()) return [probe.stdout.trim()];
-
   let uv = findUv();
   if (!uv) {
-    await installUv(launcher);
+    if (help) helpNeedsSetup();
+    await installUv();
     uv = findUv();
-    if (!uv) fail("uv was installed but cannot be found. Open a new terminal and run `npm run demo` again.");
+    if (!uv) fail(`The uv installer finished, but ${uvHome()} has no uv. ${MANUAL_UV}`);
   }
-  // The same Python as the backend (`npm run setup`), so a teammate who ran setup reuses it. No
-  // config, so a uv.toml in a folder above the repo cannot forbid the download. `python find`
-  // gives an interpreter that stays put, unlike `uv run`'s, which can be temporary.
-  const find = () => spawnSync(uv, ["python", "find", "--no-project", "--no-config", "3.14"],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  checkUvVersion(uv);
+  // Only uv's own Pythons, outside any active virtualenv: looking at others would run a new Mac's
+  // `python3` placeholder. No config files or Python settings from the environment, so a uv.toml
+  // in a folder above the repo, or a preference that conflicts with these options, cannot get in
+  // the way. `python find` gives an interpreter that stays put, unlike `uv run`'s.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !["UV_PYTHON_PREFERENCE", "UV_MANAGED_PYTHON", "UV_NO_MANAGED_PYTHON", "UV_PYTHON_DOWNLOADS"]
+      .includes(key.toUpperCase())));
+  const find = () => spawnSync(uv,
+    ["python", "find", "--managed-python", "--system", "--no-project", "--no-config", "3.14"],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
   let found = find();
   if (found.status !== 0) {
-    const install = spawnSync(uv, ["python", "install", "--no-config", "3.14"], { stdio: "inherit" });
+    if (help) helpNeedsSetup();
+    // Kept inside uv's own folder: no `python3.14` command on PATH, no Windows registry entry.
+    const install = spawnSync(uv, ["python", "install", "--no-config", "--no-bin", "--no-registry", "3.14"],
+      { stdio: "inherit", env });
     if (install.error || install.status !== 0) {
       fail("uv could not install Python 3.14 (see above). Check your internet connection and try again.");
     }
     found = find();
   }
-  if (found.error || found.status !== 0 || !found.stdout.trim()) fail("uv installed Python 3.14 but cannot find it.");
+  if (found.error || found.status !== 0 || !found.stdout.trim()) {
+    fail(`uv installed Python 3.14 but cannot find it: ${(found.stderr ?? found.error?.message ?? "").trim()}`);
+  }
   return [found.stdout.trim()];
 }
 
-// uv on PATH, or where its installer puts it (a fresh install is not on this process's PATH yet).
-function findUv() {
-  if (has("uv", ["--version"])) return "uv";
-  const env = process.env;
-  const dirs = [
-    env.UV_UNMANAGED_INSTALL,
-    env.UV_INSTALL_DIR,
-    env.UV_INSTALL_DIR && path.join(env.UV_INSTALL_DIR, "bin"), // when it is CARGO_HOME
-    env.XDG_BIN_HOME,
-    env.XDG_DATA_HOME && path.join(env.XDG_DATA_HOME, "..", "bin"),
-    path.join(os.homedir(), ".local", "bin"),
-  ];
-  for (const dir of dirs.filter(Boolean)) {
-    const uv = path.join(dir, windows ? "uv.exe" : "uv");
-    if (existsSync(uv) && has(uv, ["--version"])) return uv;
-  }
-  return null;
+// `--help` changes nothing on the machine, so with nothing set up it only says what to run.
+function helpNeedsSetup() {
+  console.log("Run `npm run demo` once to set up uv and its Python (it asks first); then " +
+    "`npm run demo -- --help` lists the options.");
+  process.exit(0);
 }
 
-async function installUv(launcher) {
+// The folder installUv puts uv in: the installer's usual one.
+function uvHome() {
+  let home = "";
+  try {
+    home = os.homedir();
+  } catch {}
+  if (!home || !path.isAbsolute(home)) {
+    fail(`Cannot tell where your home folder is (check ${windows ? "USERPROFILE" : "HOME"}). ${MANUAL_UV}`);
+  }
+  return path.join(home, ".local", "bin");
+}
+
+// uv on PATH, or where installUv puts it (a fresh install is not on this process's PATH yet).
+function findUv() {
+  if (has("uv", ["--version"])) return "uv";
+  const uv = path.join(uvHome(), windows ? "uv.exe" : "uv");
+  return existsSync(uv) && has(uv, ["--version"]) ? uv : null;
+}
+
+function checkUvVersion(uv) {
+  const version = spawnSync(uv, ["--version"], { encoding: "utf8" }).stdout ?? "";
+  const [major, minor] = (version.match(/(\d+)\.(\d+)/) ?? []).slice(1).map(Number);
+  if (major === 0 && minor < MIN_UV_MINOR) {
+    fail(`uv 0.${MIN_UV_MINOR} or newer is needed to install Python 3.14 (found ${version.trim()}). ` +
+      "Update it with `uv self update`, or the way you installed it.");
+  }
+}
+
+async function installUv() {
   // Pinned, so every teammate gets the same installer.
   const installer = `https://astral.sh/uv/${UV_VERSION}/install.${windows ? "ps1" : "sh"}`;
-  const missing = `Python 3.9 or newer is required (check \`${launcher} --version\`), or uv ` +
-    "(https://docs.astral.sh/uv/getting-started/installation/), which brings its own Python.";
   if (!args.includes("--yes")) {
-    if (!process.stdin.isTTY) fail(missing);
-    console.log(`\nPython 3.9 or newer was not found. The demo can install uv ${UV_VERSION}, which ` +
-      `runs it with its own Python,\nfrom ${installer} into your user folder.`);
+    if (!process.stdin.isTTY) fail(`The demo needs uv. ${MANUAL_UV}`);
+    console.log(`\nThe demo needs uv, which provides its Python. It can install uv ${UV_VERSION} into ` +
+      `${uvHome()}\n(and add it to your PATH) with the official installer, ${installer}.`);
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
     const answer = (await prompt.question("Install uv? [y/N] ")).trim().toLowerCase();
     prompt.close();
-    if (!["y", "yes"].includes(answer)) fail(missing);
+    if (!["y", "yes"].includes(answer)) fail(`The demo needs uv. ${MANUAL_UV}`);
   }
   console.log(`Installing uv ${UV_VERSION}...`);
-  // Started from PowerShell 7, Windows PowerShell would inherit PowerShell 7's module path and fail
-  // to load its own modules, so it is left to set its own.
-  const windowsEnv = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PSMODULEPATH"));
+  // Tell the installer where to put uv, so this script knows where to find it (CARGO_HOME would
+  // make the POSIX installer nest it in a bin folder). Started from PowerShell 7, Windows
+  // PowerShell would inherit PowerShell 7's module path and fail to load its own modules, so it is
+  // left to set its own.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !["PSMODULEPATH", "UV_UNMANAGED_INSTALL", "UV_INSTALL_DIR", "CARGO_HOME"].includes(key.toUpperCase())));
+  env.UV_INSTALL_DIR = uvHome();
   const result = windows
     ? spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "ByPass", "-Command",
-        `try { $script = irm ${installer} } catch { Write-Host $_; exit 1 }; iex $script`], { stdio: "inherit", env: windowsEnv })
-    // A failed download must not run an empty script and look like success.
-    : spawnSync("sh", ["-c", `script=$(curl -LsSf ${installer}) && printf '%s\n' "$script" | sh`],
-        { stdio: "inherit" });
-  if (result.error || result.status !== 0) fail(`The uv installer failed. ${missing}`);
+        `try { $script = irm ${installer} } catch { Write-Host $_; exit 1 }; iex $script`], { stdio: "inherit", env })
+    // curl, or wget where there is no curl. A failed download must not run an empty script and
+    // look like success.
+    : spawnSync("sh", ["-c", `if command -v curl >/dev/null; then script=$(curl -LsSf ${installer}); ` +
+        `else script=$(wget -qO- ${installer}); fi && printf '%s\n' "$script" | sh`],
+        { stdio: "inherit", env });
+  if (result.error || result.status !== 0) fail(`The uv installer failed (see above). ${MANUAL_UV}`);
 }

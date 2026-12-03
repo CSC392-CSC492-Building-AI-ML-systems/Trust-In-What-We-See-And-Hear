@@ -27,8 +27,8 @@ COMPOSE = ["docker", "compose", "--project-name", "tiwwsah-hosted", "--env-file"
            "-f", "compose.yaml", "-f", "compose.hosted.yaml"]
 SERVICES = ("frontend", "backend")
 def pod_command(executable: str = sys.executable, windows: bool = os.name == "nt") -> str:
-    """How to run pod.py with this interpreter: `npm run demo` may have used one that uv provided,
-    with no `py` or `python3`. On Windows it is for PowerShell, the usual shell: any unusual
+    """How to run pod.py with this interpreter: `npm run demo` uses the one uv provides, and there
+    may be no `py` or `python3`. On Windows it is for PowerShell, the usual shell: any unusual
     character means single quotes (nothing expands inside them; a quote is doubled) and `&`."""
     if not windows:
         return f"{shlex.quote(executable)} voice-pipeline/dev/pod.py"
