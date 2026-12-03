@@ -1,14 +1,19 @@
-"""Optional environment settings."""
+"""Optional environment settings.
+
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
+"""
 
 from functools import lru_cache
+from uuid import UUID
 
-from pydantic import Field, SecretStr
+import httpx
+from pydantic import Field, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
     )
 
     app_name: str = "Trust In What We See And Hear API"
@@ -20,6 +25,9 @@ class Settings(BaseSettings):
     supabase_publishable_key: SecretStr | None = None
     # Bypasses Row Level Security. Backend only; never send it to a client.
     supabase_secret_key: SecretStr | None = None
+    # User IDs of the team members who can read reports (app/modules/reports). In an
+    # env file, a JSON list. Empty: nobody can.
+    admin_user_ids: set[UUID] = Field(default_factory=set)
     # Recorded on each profile as the privacy policy version the user accepted.
     privacy_policy_version: str = "2026-11"
     # How long an accepted consent can be used before it expires unused. Each
@@ -53,8 +61,15 @@ class Settings(BaseSettings):
     # without both. The WebSocket base address, e.g. wss://pipeline.example,
     # is where `ws_url` points the browser.
     pipeline_ws_url: str | None = None
-    # Shared secret the pipeline sends to /api/v1/internal (PIPELINE_BACKEND_SECRET there).
+    # Shared secret for /api/v1/internal and real enrollment checks.
     pipeline_backend_secret: SecretStr | None = None
+    # Enrollment checks use the pipeline's HTTP origin, independent of calls.
+    voice_check_mock: bool = False
+    pipeline_http_url: str | None = None
+    voice_check_min_score: float = Field(default=0.7, gt=0, le=1)
+    voice_script_valid_seconds: int = Field(default=600, gt=0)
+    voice_scripts_per_hour: int = Field(default=10, gt=0)
+    voice_check_timeout_seconds: float = Field(default=30, gt=0, allow_inf_nan=False)
     # How long the token in `ws_url` can be claimed after the call is created.
     call_claim_valid_seconds: int = Field(default=120, gt=0)
     # How long the signed link to the persona's voice sample works.
@@ -78,6 +93,37 @@ class Settings(BaseSettings):
     # Where Didit sends the user when they finish, e.g. the frontend's
     # /verify-identity page. Optional: without it Didit shows its own end page.
     identity_verification_return_url: str | None = None
+
+    @field_validator("pipeline_http_url")
+    @classmethod
+    def validate_pipeline_http_url(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if not value:
+            return None
+        # Inspect the original path and delimiters before HTTPX normalizes them.
+        scheme, _, origin = value.partition("://")
+        authority, _, path = origin.partition("/")
+        if (
+            not authority
+            or authority.endswith(":")
+            or path
+            or any(char in value for char in "@?#\\")
+            or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value)
+        ):
+            raise ValueError("PIPELINE_HTTP_URL must be a bare HTTP origin.")
+        try:
+            url = httpx.URL(value)
+        except httpx.InvalidURL:
+            raise ValueError("PIPELINE_HTTP_URL must be a bare HTTP origin.") from None
+        if not url.host or (url.port is not None and not 1 <= url.port <= 65535):
+            raise ValueError("PIPELINE_HTTP_URL must be a bare HTTP origin.")
+        if info.data.get("voice_check_mock"):
+            if scheme.lower() not in {"http", "https"} or url.host not in {
+                "localhost", "127.0.0.1", "::1", "pipeline"
+            }:
+                raise ValueError("Mock voice checks require a local HTTP or HTTPS origin.")
+        elif scheme.lower() != "https":
+            raise ValueError("Real voice checks require HTTPS.")
+        return str(url).rstrip("/")
 
 
 @lru_cache

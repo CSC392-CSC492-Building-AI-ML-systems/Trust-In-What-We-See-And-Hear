@@ -109,6 +109,36 @@ def test_the_tunnel_reads_the_address_from_merged_output_and_keeps_draining(stre
         tunnel.stop()
 
 
+def test_tunnels_print_the_pod_settings_for_calls_and_enrollment(capsys, monkeypatch):
+    class FakeTunnel:
+        def __init__(self, name):
+            self.name = name
+            self.address = "https://backend.trycloudflare.com"
+            self.process = self
+
+        def start(self, command):
+            pass
+
+        def poll(self):
+            raise KeyboardInterrupt
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(tunnels, "Tunnel", FakeTunnel)
+    monkeypatch.setattr(tunnels, "answers", lambda url: 200)
+    monkeypatch.setattr(tunnels.shutil, "which", lambda command: command)
+    monkeypatch.setattr(tunnels.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(tunnels.sys, "argv", ["tunnels.py", "--no-supabase"])
+    tunnels.main()
+    out = capsys.readouterr().out
+    lines = [line.strip() for line in out.splitlines()]
+    assert "PIPELINE_WS_URL=wss://<pod id>-8001.proxy.runpod.net" in lines
+    assert "PIPELINE_HTTP_URL=https://<pod id>-8001.proxy.runpod.net" in lines
+    assert "VOICE_CHECK_MOCK=false" in lines
+    assert "PIPELINE_SUPABASE_URL=" not in out
+
+
 def consent(id, usable=True):
     return {"id": id, "usable": usable}
 

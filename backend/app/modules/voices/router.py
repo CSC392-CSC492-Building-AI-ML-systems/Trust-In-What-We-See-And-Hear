@@ -1,14 +1,17 @@
-"""Endpoints for the current user's voice sample: upload, status and delete.
+"""Endpoints for the current user's voice script and reference sample.
 
 AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
 """
 
 import logging
 from datetime import datetime, timedelta
+from random import SystemRandom
 from typing import Annotated, Any, NoReturn
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
+from pydantic import ValidationError
 
 from app.core import clock
 from app.core.auth import AuthenticatedUser, get_current_user
@@ -19,23 +22,33 @@ from app.core.errors import (
     error_responses,
     merge_responses,
 )
-from app.integrations import voice_pipeline
 from app.integrations.supabase import (
     SupabaseConflictError,
     SupabaseDatabase,
+    SupabaseDatabaseError,
     SupabaseForeignKeyError,
     SupabaseStorage,
     SupabaseUnavailableError,
     get_supabase_db,
     get_supabase_storage,
 )
+from app.integrations.voice_pipeline import (
+    VOICE_CHECK_UNAVAILABLE,
+    VoiceChecker,
+    VoiceCheckUnavailableError,
+    get_voice_checker,
+    voice_check_unavailable,
+)
+from app.modules.consents.service import DATABASE_NOW
 from app.modules.voices.audio import (
     SUPPORTED_FORMATS,
     AudioDecoder,
     AudioProcessingUnavailableError,
     DecodeInProgressError,
 )
-from app.modules.voices.schemas import VoiceResponse
+from app.modules.voices.schemas import VoiceResponse, VoiceScriptResponse
+from app.modules.voices.scripts import generate_script
+from app.modules.voices.status import RECORD_AGAIN, VOICE_APPROVAL_COLUMNS, effective_status
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +57,22 @@ router = APIRouter(prefix="/users/me/voice", tags=["Voice"])
 CurrentUser = Annotated[AuthenticatedUser, Depends(get_current_user)]
 SupabaseDb = Annotated[SupabaseDatabase, Depends(get_supabase_db)]
 Storage = Annotated[SupabaseStorage, Depends(get_supabase_storage)]
+Checker = Annotated[VoiceChecker, Depends(get_voice_checker)]
 
 VOICE_COLUMNS = (
-    "id,status,error_message,sample_duration_seconds,voice_owner_consent_at,updated_at,"
-    "sample_storage_path,model_storage_path"
+    "id,error_message,sample_duration_seconds,voice_owner_consent_at,updated_at,"
+    f"model_storage_path,{VOICE_APPROVAL_COLUMNS}"
 )
+SCRIPT_COLUMNS = "id,text,expires_at"
 ONE_VOICE_PER_USER_CONSTRAINT = "voices_user_id_key"
+PROFILE_REQUIRED = ("profile_required", "Finish onboarding first.")
+SCRIPT_UNUSABLE = ("script_unusable", "This script is unavailable. Request a new script.")
+SCRIPT_CHANGED = ("script_changed", "Another request changed your script. Request a new script.")
+TOO_MANY_SCRIPTS = ("too_many_voice_scripts", "Too many scripts requested. Try again later.")
+UPLOAD_VOICE_CHANGED = (
+    "voice_changed", "Your voice changed during the upload. Request a new script and make a new recording.",
+)
+DELETE_VOICE_CHANGED = ("voice_changed", "Your voice changed during deletion. Retry the deletion.")
 # Far longer than an upload request normally takes, so a file this old with no
 # record pointing to it is a leftover. Not a hard guarantee: a request that
 # keeps making slow progress could take longer.
@@ -58,6 +81,64 @@ LEFTOVER_GRACE = timedelta(minutes=10)
 NOT_FOUND = error_responses(
     status.HTTP_404_NOT_FOUND, ("voice_not_found", "The current user has no voice yet.")
 )
+
+
+@router.post(
+    "/script",
+    response_model=VoiceScriptResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=merge_responses(
+        error_responses(status.HTTP_409_CONFLICT, PROFILE_REQUIRED, SCRIPT_CHANGED),
+        error_responses(status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY_SCRIPTS),
+        SERVICE_UNAVAILABLE_RESPONSES,
+        error_responses(status.HTTP_503_SERVICE_UNAVAILABLE, VOICE_CHECK_UNAVAILABLE),
+    ),
+)
+async def issue_voice_script(
+    request: Request, user: CurrentUser, checker: Checker, supabase_db: SupabaseDb
+) -> VoiceScriptResponse:
+    """Issue a fresh script to read aloud. Any unused script is superseded.
+
+    The hourly issuance limit is approximate under concurrent requests.
+    """
+    settings: Settings = request.app.state.settings
+    owner = {"user_id": f"eq.{user.user_id}"}
+    now = clock.now()
+    await supabase_db.delete(
+        "voice_scripts", {**owner, "created_at": f"lt.{clock.to_iso(now - timedelta(days=1))}"}, "id"
+    )
+    # Check for the quota's last row without fetching the preceding rows.
+    if await supabase_db.select(
+        "voice_scripts",
+        {**owner, "created_at": f"gte.{clock.to_iso(now - timedelta(hours=1))}"},
+        "id",
+        limit=1,
+        offset=settings.voice_scripts_per_hour - 1,
+    ):
+        api_error(status.HTTP_429_TOO_MANY_REQUESTS, *TOO_MANY_SCRIPTS)
+    await supabase_db.update(
+        "voice_scripts", {**owner, "used_at": "is.null"}, {"used_at": DATABASE_NOW}, "id"
+    )
+    try:
+        row = await supabase_db.insert(
+            "voice_scripts",
+            {
+                "user_id": str(user.user_id),
+                "text": generate_script(SystemRandom()),
+                "expires_at": clock.to_iso(
+                    clock.now() + timedelta(seconds=settings.voice_script_valid_seconds)
+                ),
+            },
+            SCRIPT_COLUMNS,
+        )
+        return VoiceScriptResponse.model_validate(row)
+    except SupabaseForeignKeyError:
+        api_error(status.HTTP_409_CONFLICT, *PROFILE_REQUIRED)
+    except SupabaseConflictError:
+        api_error(status.HTTP_409_CONFLICT, *SCRIPT_CHANGED)
+    except (SupabaseDatabaseError, ValidationError) as exc:
+        logger.error("Could not issue a voice script (%s).", type(exc).__name__)
+        voice_check_unavailable()
 
 
 @router.put(
@@ -70,11 +151,13 @@ NOT_FOUND = error_responses(
             ("audio_too_short", "The recording is shorter than the minimum length."),
             ("audio_too_long", "The recording is longer than the maximum length."),
             ("audio_too_quiet", "The recording is silent or almost silent."),
+            ("script_mismatch", "The recording did not match the issued script."),
         ),
         error_responses(
             status.HTTP_409_CONFLICT,
-            ("profile_required", "The current user has not finished onboarding."),
-            ("voice_changed", "Another upload changed the voice at the same time; retry."),
+            PROFILE_REQUIRED,
+            SCRIPT_UNUSABLE,
+            UPLOAD_VOICE_CHANGED,
         ),
         error_responses(
             status.HTTP_413_CONTENT_TOO_LARGE,
@@ -93,6 +176,7 @@ NOT_FOUND = error_responses(
         error_responses(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             ("audio_processing_unavailable", "The audio decoder is missing or busy; retry."),
+            VOICE_CHECK_UNAVAILABLE,
         ),
     ),
 )
@@ -110,8 +194,10 @@ async def upload_voice_sample(
             )
         ),
     ],
+    script_id: Annotated[UUID, Form(description="Script issued by POST /users/me/voice/script.")],
     request: Request,
     user: CurrentUser,
+    checker: Checker,
     supabase_db: SupabaseDb,
     storage: Storage,
 ) -> VoiceResponse:
@@ -119,10 +205,14 @@ async def upload_voice_sample(
 
     The file is decoded and tidied (silence at the ends cut, long pauses
     shortened, at most 30 seconds kept, leveled), then checked (length and
-    loudness) before anything is stored. It is stored as mono WAV whatever
-    format was uploaded. The voice engines clone from the sample directly, so
-    the voice is `ready` as soon as it is saved. A replaced sample, and
-    anything derived from it, is deleted.
+    loudness). The pipeline checks the final mono WAV against the issued
+    script before anything is stored. A mismatch uses the script up and
+    leaves any existing sample in place. A successful replacement deletes
+    the previous sample and anything derived from it.
+
+    An upload that found no voice before its check can still save its checked
+    sample after a deletion, even if the deletion removed a newer sample.
+    Wait for all uploads to finish before deleting, then refresh voice status.
     """
     settings: Settings = request.app.state.settings
     if not owner_consent:
@@ -189,6 +279,19 @@ async def upload_voice_sample(
         )
 
     existing = await _find_voice(supabase_db, user.user_id)
+    script, used_at = await _claim_script(supabase_db, user.user_id, script_id)
+    try:
+        score, model = await checker.check(script, info.data)
+    except VoiceCheckUnavailableError:
+        await _restore_script(supabase_db, user.user_id, script_id, used_at)
+        voice_check_unavailable()
+    if score < settings.voice_check_min_score:
+        api_error(
+            status.HTTP_400_BAD_REQUEST,
+            "script_mismatch",
+            "Request a new script and record yourself reading it aloud.",
+        )
+
     # A new object name per upload, so a failed upload never overwrites the
     # sample the database still points to.
     sample_path = f"{user.user_id}/{uuid4()}.{info.extension}"
@@ -197,6 +300,8 @@ async def upload_voice_sample(
 
     values = {
         "sample_storage_path": sample_path,
+        "script_checked_path": sample_path,
+        "script_check_model": model,
         "sample_duration_seconds": round(info.duration_seconds, 2),
         "model_storage_path": None,
         # No training step: a sample that passed the checks can be cloned.
@@ -223,17 +328,16 @@ async def upload_voice_sample(
         await _sweep_leftovers(storage, settings, user.user_id, keep={sample_path})
     except Exception:
         logger.exception("Could not delete replaced voice files; the next change retries.")
-    await voice_pipeline.on_sample_uploaded(UUID(saved["id"]), user.user_id, sample_path)
-    return _to_voice(saved)
+    return _to_voice(saved, allow_mock=settings.voice_check_mock)
 
 
 @router.get("", response_model=VoiceResponse, responses=NOT_FOUND)
-async def get_voice(user: CurrentUser, supabase_db: SupabaseDb) -> VoiceResponse:
+async def get_voice(request: Request, user: CurrentUser, supabase_db: SupabaseDb) -> VoiceResponse:
     """Return the status of the current user's voice."""
     voice = await _find_voice(supabase_db, user.user_id)
     if voice is None:
         _voice_not_found()
-    return _to_voice(voice)
+    return _to_voice(voice, allow_mock=request.app.state.settings.voice_check_mock)
 
 
 @router.delete(
@@ -241,7 +345,7 @@ async def get_voice(user: CurrentUser, supabase_db: SupabaseDb) -> VoiceResponse
     status_code=status.HTTP_204_NO_CONTENT,
     responses=error_responses(
         status.HTTP_409_CONFLICT,
-        ("voice_changed", "An upload changed the voice at the same time; retry."),
+        DELETE_VOICE_CHANGED,
     ),
 )
 async def delete_voice(
@@ -253,7 +357,10 @@ async def delete_voice(
     fails, it returns `503` and keeps the record, so retrying finishes the
     deletion. It also deletes files failed earlier requests left behind, once
     they are older than a few minutes (newer ones may belong to an upload
-    still in progress).
+    still in progress). An upload that found no voice before its check can
+    still save its checked sample after this request, even if this request
+    removed a newer sample. Wait for all uploads to finish before deleting,
+    then refresh voice status.
     """
     settings: Settings = request.app.state.settings
     voice = await _find_voice(supabase_db, user.user_id)
@@ -275,13 +382,61 @@ async def delete_voice(
             "id",
         )
         if not deleted:
-            _voice_changed()
+            api_error(status.HTTP_409_CONFLICT, *DELETE_VOICE_CHANGED)
 
     current = await _find_voice(supabase_db, user.user_id)
     keep = set() if current is None else {
         current["sample_storage_path"], current["model_storage_path"]
     }
     await _sweep_leftovers(storage, settings, user.user_id, keep)
+
+
+async def _claim_script(
+    db: SupabaseDatabase, user_id: UUID, script_id: UUID
+) -> tuple[str, str]:
+    try:
+        claimed = await db.update(
+            "voice_scripts",
+            {
+                "id": f"eq.{script_id}",
+                "user_id": f"eq.{user_id}",
+                "used_at": "is.null",
+                "expires_at": f"gt.{DATABASE_NOW}",
+            },
+            {"used_at": DATABASE_NOW},
+            "text,used_at",
+        )
+    except (SupabaseUnavailableError, SupabaseDatabaseError) as exc:
+        # The update may have committed. Without its returned timestamp there
+        # is no safe way to undo it.
+        logger.warning("Could not claim a voice script (%s).", type(exc).__name__)
+        voice_check_unavailable()
+    if not claimed:
+        api_error(status.HTTP_409_CONFLICT, *SCRIPT_UNUSABLE)
+    script, used_at = claimed[0].get("text"), claimed[0].get("used_at")
+    if len(claimed) != 1 or not isinstance(script, str) or not isinstance(used_at, str):
+        voice_check_unavailable()
+    try:
+        if datetime.fromisoformat(used_at).tzinfo is None:
+            raise ValueError
+    except ValueError:
+        voice_check_unavailable()
+    return script, used_at
+
+
+async def _restore_script(
+    db: SupabaseDatabase, user_id: UUID, script_id: UUID, used_at: str
+) -> None:
+    try:
+        await db.update(
+            "voice_scripts",
+            {"id": f"eq.{script_id}", "user_id": f"eq.{user_id}", "used_at": f"eq.{used_at}"},
+            {"used_at": None},
+            "id",
+        )
+    except Exception as exc:
+        logger.warning("Could not restore a voice script (%s).", type(exc).__name__)
+
 
 async def _find_voice(supabase_db: SupabaseDatabase, user_id: UUID) -> dict[str, Any] | None:
     rows = await supabase_db.select("voices", {"user_id": f"eq.{user_id}"}, VOICE_COLUMNS)
@@ -296,10 +451,10 @@ async def _insert_voice(
             "voices", {**values, "user_id": str(user_id)}, VOICE_COLUMNS
         )
     except SupabaseForeignKeyError:
-        api_error(status.HTTP_409_CONFLICT, "profile_required", "Finish onboarding first.")
+        api_error(status.HTTP_409_CONFLICT, *PROFILE_REQUIRED)
     except SupabaseConflictError as exc:
         if exc.constraint == ONE_VOICE_PER_USER_CONSTRAINT:
-            _voice_changed()
+            api_error(status.HTTP_409_CONFLICT, *UPLOAD_VOICE_CHANGED)
         raise
 
 
@@ -323,7 +478,7 @@ async def _replace_voice(
         VOICE_COLUMNS,
     )
     if not rows:
-        _voice_changed()
+        api_error(status.HTTP_409_CONFLICT, *UPLOAD_VOICE_CHANGED)
     return rows[0]
 
 
@@ -365,10 +520,12 @@ async def _sweep_leftovers(
         ]
         await storage.remove(bucket, stale)
 
-def _to_voice(row: dict[str, Any]) -> VoiceResponse:
+
+def _to_voice(row: dict[str, Any], *, allow_mock: bool) -> VoiceResponse:
+    status = effective_status(row, allow_mock=allow_mock)
     return VoiceResponse(
-        status=row["status"],
-        error_message=row["error_message"],
+        status=status,
+        error_message=RECORD_AGAIN if status != row["status"] else row["error_message"],
         sample_duration_seconds=row["sample_duration_seconds"],
         owner_consent_at=row["voice_owner_consent_at"],
         updated_at=row["updated_at"],
@@ -377,11 +534,3 @@ def _to_voice(row: dict[str, Any]) -> VoiceResponse:
 
 def _voice_not_found() -> NoReturn:
     api_error(status.HTTP_404_NOT_FOUND, "voice_not_found", "You have not uploaded a voice yet.")
-
-
-def _voice_changed() -> NoReturn:
-    api_error(
-        status.HTTP_409_CONFLICT,
-        "voice_changed",
-        "Your voice was changed by another upload at the same time. Try again.",
-    )

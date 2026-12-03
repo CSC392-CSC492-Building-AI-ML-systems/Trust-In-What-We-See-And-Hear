@@ -86,10 +86,10 @@ def start_args(**kw):
 
 
 @pytest.mark.parametrize("options, expected", [
-    ([], dict(engine="ming", llm=None, max_price=2.5, gpu=None, community=False, idle_minutes=30)),
-    (["--engine", "drama", "--llm", "example/model", "--max-price", "1", "--gpu", "H100",
+    ([], dict(engine="drama", llm=None, max_price=2.5, gpu=None, community=False, idle_minutes=30)),
+    (["--engine", "ming", "--llm", "example/model", "--max-price", "1", "--gpu", "H100",
       "--community", "--idle-minutes", "60"],
-     dict(engine="drama", llm="example/model", max_price=1.0, gpu="H100",
+     dict(engine="ming", llm="example/model", max_price=1.0, gpu="H100",
           community=True, idle_minutes=60)),
 ])
 def test_start_parses_rental_options_and_defaults(monkeypatch, options, expected):
@@ -163,6 +163,20 @@ def test_start_does_not_make_a_second_pod(capsys, monkeypatch, tmp_path):
     pod.cmd_start(api, start_args(voice=str(tmp_path / "v.wav")))
     assert api.created == []
     assert "already running" in capsys.readouterr().out
+
+
+def test_start_says_when_the_running_pod_has_another_engine(capsys, monkeypatch, tmp_path):
+    # A teammate's pod is handed out as is, so say which voice it uses.
+    running = {"id": "old1", "name": "voice-pipeline-test-sam", "status": "STARTING",
+               "env": {"TTS_ENGINE": "ming"}}
+    api = FakeAPI(pods=[running])
+    monkeypatch.setattr(api, "pod", lambda pod_id: running)
+    (tmp_path / "v.wav").write_bytes(b"RIFF....WAVE")
+    pod.cmd_start(api, start_args(engine="drama", voice=str(tmp_path / "v.wav")))
+    out = capsys.readouterr().out
+    assert api.created == []
+    assert "voice engine ming" in out
+    assert "It runs ming, not drama." in out
 
 
 class Stop(Exception):
@@ -254,7 +268,10 @@ def test_backend_mode_sends_the_backend_settings_and_no_voice(capsys, monkeypatc
     assert "PIPELINE_DEV_TOKEN" not in env
     assert not any("voice.wav" in target for target in shell.files)  # the backend has the voices
     out = capsys.readouterr().out
-    assert "PIPELINE_WS_URL=wss://pod123-8001.proxy.runpod.net" in out
+    lines = [line.strip() for line in out.splitlines()]
+    assert "PIPELINE_WS_URL=wss://pod123-8001.proxy.runpod.net" in lines
+    assert "PIPELINE_HTTP_URL=https://pod123-8001.proxy.runpod.net" in lines
+    assert "VOICE_CHECK_MOCK=false" in lines
     assert secret not in out  # the secret stays in its file, not on screen
 
 
@@ -424,8 +441,8 @@ def test_the_launch_returns_at_once_while_the_setup_keeps_running(tmp_path, monk
 def test_the_secret_hint_names_where_the_secret_came_from(monkeypatch, tmp_path):
     monkeypatch.setattr(pod, "BACKEND_SECRET_FILE", tmp_path / "secret.txt")
     monkeypatch.delenv("PIPELINE_BACKEND_SECRET", raising=False)
-    assert "secret.txt" in pod.backend_settings("abc")[1]
+    assert "secret.txt" in pod.backend_settings("abc")[2]
     monkeypatch.setenv("PIPELINE_BACKEND_SECRET", "from-env")
-    hint = pod.backend_settings("abc")[1]
+    hint = pod.backend_settings("abc")[2]
     assert "environment" in hint and "secret.txt" not in hint and "from-env" not in hint
 

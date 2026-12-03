@@ -5,7 +5,7 @@ It runs separately from the backend API because it needs a GPU.
 
 - [PROTOCOL.md](PROTOCOL.md): the call WebSocket, message by message.
 - [BACKEND.md](BACKEND.md): what the pipeline needs from the backend to start
-  a call and hand back its result.
+  a call, hand back its result and check an enrollment recording.
 - `mock_server.py`: implements the protocol with no GPU and no models.
 - `pipeline/`: the real server. Same WebSocket, real models.
 
@@ -40,6 +40,11 @@ Settings are environment variables, listed at the top of `mock_server.py`.
 For example, `MOCK_MAX_SECONDS=20` to see the `time_limit` ending, or
 `MOCK_END_AFTER_TURNS=3` to see `completed`.
 
+For enrollment testing, `POST /voice-check` validates the script and WAV and
+returns a canned score without authentication. Set `MOCK_VOICE_CHECK_SCORE`,
+`MOCK_VOICE_CHECK_DELAY` or `MOCK_VOICE_CHECK_ERROR` to exercise different
+responses (see [BACKEND.md](BACKEND.md#5-checking-an-enrollment-recording-post-voice-check)).
+
 ## The real pipeline
 
 Run twice on a GPU (2026-11-12 on an L40, 2026-11-16 on an A40), the second
@@ -55,8 +60,9 @@ microphone -> segmenter -> speech to text -> LLM -> chunker -> voice
 
 | File | Does |
 |---|---|
-| `session.py` | One call: the protocol, turn-taking, endings |
+| `session.py` | Call protocol, turn-taking, endings, and the voice check route |
 | `models.py` | Runs the models in threads, one GPU job at a time |
+| `voice_check.py` | Validates enrollment requests and scores script matches |
 | `segmenter.py` | Finds where the user stops talking (Silero VAD) |
 | `stt.py` | Speech to text (faster-whisper), rejects noise |
 | `llm.py` | Streams the reply from vLLM |
@@ -94,12 +100,15 @@ Run like that, every call uses that one token, that one voice recording and
 the backend's sample call context, and its result can be read from
 `GET /api/v1/calls/<id>?token=...` on the same server. With `PIPELINE_BACKEND_URL` and
 `PIPELINE_BACKEND_SECRET` set instead, each call is checked with the backend
-(BACKEND.md). Other settings are environment variables, listed at the top
-of each module.
+(BACKEND.md), and the backend can use the same secret to check an enrollment
+WAV at `POST /voice-check`. The check compares the recognized words to the
+issued script in memory and returns only the score and model version.
+Keep the operator tool's link and token private. Other settings are
+environment variables, listed at the top of each module.
 
 ## GPU runs so far
 
-As of 2026-11-17.
+As of 2026-12-02.
 
 - 2026-11-16 (A40): a person called it with their own recorded voice; first
   audio about 1.2 s, scoring about 4 s, the `completed` ending worked. Found
@@ -111,10 +120,15 @@ As of 2026-11-17.
   Qwen3-14B-FP8. Qwen3-32B does not fit beside the speech models on 48 GB;
   `pod/setup.sh` now refuses a model that cannot fit.
 - Voice: on an H100, Ming-3.0-tts-0.5B and Fish Audio Drama 3 both sounded
-  much closer to the speaker than Chatterbox (one listener). Ming is
-  preferred so far, for its size. Both are wired in as `TTS_ENGINE=ming` and
+  much closer to the speaker than Chatterbox (one listener). Ming was
+  preferred then (until 2026-12-02), for its size. Both are wired in as `TTS_ENGINE=ming` and
   `drama` (`tts/served.py`, `pod/voice_engine.sh`, `pod/ming_server.py`).
   Drama 3 needs an 80 GB card.
+- 2026-12-02: the team uses Drama, now `pod.py`'s default. On an L40S, Ming
+  took about twice as long to make each chunk as the chunk lasts, so the
+  caller paused 1 to 4 s between sentences. Drama on an A100 SXM started
+  speaking 0.8 to 1 s after the user stopped, and each later chunk was ready
+  before the previous one ended.
 - `calls.BackendCalls` has not run against the real backend yet; only
   `DevCalls` has.
 

@@ -1,4 +1,7 @@
 "use client";
+
+// AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
+
 import { UserRound } from "lucide-react";
 import {useState, useEffect} from "react";
 import {apiFetch} from "../../../lib/api-fetch";
@@ -16,33 +19,33 @@ export default function ProfilePage() {
     const[profile, setProfile] = useState({ username: "", firstName:"", lastName:"" });
     const empty = "Loading...";
 
-    async function loadUser() {
-        try{
-            isLoaded(false);
-            const response = await apiFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/users/me`,"GET")
-            if (!response.ok) {
-                throw new Error("Unable to load profile");
+    useEffect(() => {
+        async function loadUser() {
+            try{
+                const response = await apiFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/v1/users/me`,"GET")
+                if (!response.ok) {
+                    throw new Error("Unable to load profile");
+                }
+                const data = await response.json()
+                setUserName(data.username);
+                // TODO: ASK WHICH VERIFICATION FROM THE API IS USE
+                isVerified(data.verified);
+                setFirstName(data.first_name);
+                setLastName(data.last_name);
+                setProfile({username: data.username, firstName: data.first_name, lastName: data.last_name});
+                isLoaded(true);
             }
-            const data = await response.json()
-            setUserName(data.username);
-            // TODO: ASK WHICH VERIFICATION FROM THE API IS USE
-            isVerified(data.verified);
-            setFirstName(data.first_name);
-            setLastName(data.last_name);
-            setNewInfo();
-            isLoaded(true);
+            catch(ex){
+                console.error(ex);
+            }
         }
-        catch(ex){
-            console.error(ex);
-        }
-    }
+        void loadUser();
+    }, []);
 
     function checkStatus() {
         if (verified) {return (<span>Verified</span>);}
         else {return(<span>Unverified</span>);}
     }
-
-    useEffect(() => { loadUser(); }, []);
 
     function setNewInfo(){
         setProfile({username: username, firstName: firstName, lastName: lastName});
@@ -195,7 +198,7 @@ export default function ProfilePage() {
           <header className="page-header">
               <div>
                   <h1>Profile</h1>
-                  <p>Control how you're identified by others and review your verification status</p>
+                  <p>Control how you&apos;re identified by others and review your verification status</p>
               </div>
           </header>
         <div className="profile_card">

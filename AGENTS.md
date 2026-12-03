@@ -27,6 +27,7 @@ talk to each other are answered in them.
 | The score and feedback after a call | `voice-pipeline/PROTOCOL.md`, "Call results" |
 | How the backend and the pipeline talk (claim and result) | `voice-pipeline/BACKEND.md`, sections 2 and 3 |
 | Voice recording limits (length, size, loudness, formats) | `voice_sample_*` in `backend/app/core/config.py`, `SUPPORTED_FORMATS` in `backend/app/modules/voices/audio.py`, and the voice upload route in `/docs` |
+| Voice script enrollment, its frontend handoff and setup | `docs/voice-script-check.md` |
 | Tables, row level security, retention, which endpoint uses which table | `supabase/database-schema.md` |
 | Sign-in on the frontend and token checks on the backend | `docs/authentication.md` |
 | Identity verification with Didit: endpoints, statuses, setup | `backend/app/modules/verification/README.md`, and `frontend/tiwwsah_webapp/docs/identity-verification.md` for the frontend's pages and polling |

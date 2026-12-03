@@ -14,7 +14,7 @@
 # Host ports can be changed in an optional root .env (see .env.example). They are published on
 # 127.0.0.1, not on every network interface.
 #
-# AI-assisted code (written with Claude Code), cited per the CSC398 AI policy.
+# AI-assisted code (written with Claude Code and Codex), cited per the CSC398 AI policy.
 
 name: tiwwsah
 
@@ -58,7 +58,11 @@ services:
       # Handed to the browser in ws_url, so this is a host URL. The mock never uses the secret.
       PIPELINE_WS_URL: ws://localhost:${PIPELINE_PORT:-8001}
       PIPELINE_BACKEND_SECRET: local-dev-pipeline-secret
+      # Used by the backend on the Compose network, at the container's port.
+      PIPELINE_HTTP_URL: http://pipeline:8001
+      VOICE_CHECK_MOCK: "true"
     networks:
+      - default
       - supabase
     develop:
       watch:
@@ -78,6 +82,10 @@ services:
         voice-pipeline: ./voice-pipeline
     ports:
       - "127.0.0.1:${PIPELINE_PORT:-8001}:8001"
+    environment:
+      MOCK_VOICE_CHECK_SCORE: ${MOCK_VOICE_CHECK_SCORE-0.95}
+      MOCK_VOICE_CHECK_ERROR: ${MOCK_VOICE_CHECK_ERROR-false}
+      MOCK_VOICE_CHECK_DELAY: ${MOCK_VOICE_CHECK_DELAY-1}
     develop:
       watch:
         - action: sync

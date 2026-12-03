@@ -1,11 +1,13 @@
-"""Application creation and router registration."""
+"""Application creation and router registration.
+
+AI-assisted changes (written with Codex), cited per the CSC398 AI policy.
+"""
 
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,9 +27,13 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Share one HTTP client (and connection pool) across all requests."""
-    async with httpx.AsyncClient() as client:
+    """Keep the voice check connection pool separate from other integrations."""
+    async with (
+        httpx.AsyncClient() as client,
+        httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=None) as voice_check_client,
+    ):
         application.state.http_client = client
+        application.state.voice_check_client = voice_check_client
         yield
 
 

@@ -34,6 +34,22 @@ later.
 The frontend waits for all scheduled audio in a turn to finish before sending
 the protocol's `played` acknowledgement.
 
+The transcript's local `Listening` and `Processing` indicators follow the same
+turn boundary. They remain hidden while caller audio is queued or playing and
+are enabled only after the complete caller turn has played. Microphone audio
+continues to be sent during caller playback as required by the protocol, but
+the server intentionally ignores it until `played` is received. The microphone
+waveform is also dimmed and held still during this interval so it does not imply
+that the caller can hear an interruption.
+
+While a caller turn is playing, the caller avatar is highlighted and the text
+for each audio chunk is revealed one word at a time at a slightly slower,
+readable cadence derived from that chunk's decoded duration, with a 280 ms
+minimum interval between words. The protocol does not provide word timestamps,
+so this may trail the audio and is a visual estimate rather than speech-to-text
+timing data. Newly revealed words use a brief fade-and-settle animation so the
+progressive transcript does not visually snap between updates.
+
 ## Call ambience
 
 The interface generates a quiet, looping telephone-band noise floor so pauses
