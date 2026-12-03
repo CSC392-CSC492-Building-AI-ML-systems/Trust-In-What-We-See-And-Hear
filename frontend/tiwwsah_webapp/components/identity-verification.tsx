@@ -143,7 +143,8 @@ export function IdentityVerification() {
     tone = "progress";
   } else if (status === "declined") {
     statusTitle = "We couldn’t verify your identity";
-    statusMessage = "You can start a new attempt. For your privacy, no decline details are shown here.";
+    // Didit declines when the ID's name doesn't match the account's (backend verification README).
+    statusMessage = "The name on your ID must match the first and last name on your account. You can start a new attempt; for your privacy, no other decline details are shown here.";
     StatusIcon = ShieldAlert;
     tone = "error";
   } else if (isTimedOut) {

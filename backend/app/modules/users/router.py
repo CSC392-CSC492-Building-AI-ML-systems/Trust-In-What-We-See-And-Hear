@@ -22,6 +22,7 @@ from app.modules.users.schemas import (
     UpdateProfileRequest,
     UserProfileResponse,
 )
+from app.modules.verification.service import SETTLED, latest_verification
 
 router = APIRouter(prefix="/users/me", tags=["Users"])
 
@@ -38,12 +39,6 @@ PROFILE_COLUMNS = (
 PROFILE_EXISTS_CONSTRAINT = "users_pkey"
 USERNAME_TAKEN_CONSTRAINT = "users_username_key"
 
-USERNAME_TAKEN_RESPONSES: Responses = {
-    status.HTTP_409_CONFLICT: {
-        "model": ConflictResponse,
-        "description": "The username is taken (`detail.code = \"username_taken\"`).",
-    }
-}
 ONBOARDING_CONFLICT_RESPONSES: Responses = {
     status.HTTP_409_CONFLICT: {
         "model": ConflictResponse,
@@ -59,6 +54,16 @@ INVALID_NAMES_RESPONSES: Responses = {
         "description": (
             "The request body is invalid, or (`detail.code = \"invalid_names\"`) the "
             "user's Supabase metadata has no valid `first_name` and `last_name`."
+        ),
+    }
+}
+PROFILE_UPDATE_CONFLICT_RESPONSES: Responses = {
+    status.HTTP_409_CONFLICT: {
+        "model": ConflictResponse,
+        "description": (
+            "The username is taken (`username_taken`), or the first or last name can't change "
+            "(`name_locked`): the user's identity is verified, or a verification is in "
+            "progress, and the provider checked the ID against the current name."
         ),
     }
 }
@@ -89,7 +94,7 @@ async def get_user_info(user: CurrentUser, supabase_db: SupabaseDb) -> UserProfi
 @router.patch(
     "",
     response_model=UserProfileResponse,
-    responses=PROFILE_NOT_FOUND_RESPONSES | USERNAME_TAKEN_RESPONSES,
+    responses=PROFILE_NOT_FOUND_RESPONSES | PROFILE_UPDATE_CONFLICT_RESPONSES,
 )
 async def edit_user_info(
     payload: UpdateProfileRequest, user: CurrentUser, supabase_db: SupabaseDb
@@ -98,11 +103,19 @@ async def edit_user_info(
 
     Only the fields that are sent are changed. Send `"onboarding_answers": null`
     to remove the stored answers; the user is not sent back through onboarding.
+
+    Identity verification checks the ID against the first and last name, so
+    they can't change once the user is verified, or while a verification is in
+    progress (`409 name_locked`). Sending the current name is allowed.
     """
     values = payload.model_dump(exclude_unset=True)
     if not values:
         return await get_user_info(user, supabase_db)
     filters = {"id": f"eq.{user.user_id}"}
+    renames = await _renames(supabase_db, user, values)
+    if renames:
+        # Also checked in the update itself, in case verification finished meanwhile.
+        filters["verified_at"] = "is.null"
     try:
         rows = await supabase_db.update("users", filters, values, PROFILE_COLUMNS)
     except SupabaseUnavailableError:
@@ -112,8 +125,71 @@ async def edit_user_info(
             _username_taken()
         raise
     if not rows:
+        if renames:
+            _name_locked_verified()
         _profile_not_found()
     return _to_profile(rows[0])
+
+
+async def _renames(
+    supabase_db: SupabaseDatabase, user: AuthenticatedUser, values: dict[str, Any]
+) -> bool:
+    """Check a profile update's name change before it is written.
+
+    Identity verification sends Didit the profile's first and last name, and
+    Didit declines an ID that shows a different one. This keeps that check
+    meaningful: once a name has been checked, it can't be swapped for another.
+
+    Returns False when `values` don't change the name: no `first_name` or
+    `last_name` is sent, or the ones sent equal the stored ones (so a form that
+    sends every field unchanged still works). Returns True when the name
+    changes and may. The caller then also requires `verified_at` to be null in
+    the update itself, in case the user became verified after this check.
+
+    Raises `409 name_locked` when the name changes but can't:
+
+    - the user is verified;
+    - their latest verification session is unsettled (not started, in
+      progress, in review...). Didit reuses an unfinished session, which still
+      carries the name it was created with.
+
+    After a declined, expired or abandoned session the name may change, so a
+    user declined over a typo can correct it and verify again.
+
+    Raises `404` if the user has no profile, and `503` if the database is
+    unreachable or returns a malformed row.
+    """
+    names = {key: values[key] for key in ("first_name", "last_name") if key in values}
+    if not names:
+        return False
+    try:
+        rows = await supabase_db.select(
+            "users", {"id": f"eq.{user.user_id}"}, "first_name,last_name,verified_at"
+        )
+        if not rows:
+            _profile_not_found()
+        current = rows[0]
+        if all(current[key] == value for key, value in names.items()):
+            return False
+        verified = current["verified_at"] is not None
+        latest = None if verified else await latest_verification(supabase_db, user.user_id)
+        # Declined, expired or abandoned sessions are over: a user declined for
+        # a name mismatch can correct their name and verify again.
+        in_progress = latest is not None and latest["status"] not in SETTLED
+    except (SupabaseUnavailableError, KeyError, TypeError):  # unreachable, or a malformed row
+        database_unavailable()
+    if verified:
+        _name_locked_verified()
+    if in_progress:
+        _conflict(
+            "name_locked",
+            "Your name can't be changed while your identity verification is in progress.",
+        )
+    return True
+
+
+def _name_locked_verified() -> NoReturn:
+    _conflict("name_locked", "Your name can't be changed after your identity is verified.")
 
 
 @router.post(
@@ -205,7 +281,9 @@ def _username_taken() -> NoReturn:
     _conflict("username_taken", "That username is taken.")
 
 
-def _conflict(code: Literal["profile_exists", "username_taken"], message: str) -> NoReturn:
+def _conflict(
+    code: Literal["profile_exists", "username_taken", "name_locked"], message: str
+) -> NoReturn:
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,
         detail=ConflictDetail(code=code, message=message).model_dump(),

@@ -139,7 +139,7 @@ class InvalidNamesResponse(BaseModel):
 
 
 class ConflictDetail(BaseModel):
-    code: Literal["profile_exists", "username_taken"]
+    code: Literal["profile_exists", "username_taken", "name_locked"]
     message: str
 
 

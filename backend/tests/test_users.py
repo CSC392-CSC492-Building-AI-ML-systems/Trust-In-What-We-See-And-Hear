@@ -213,16 +213,104 @@ def test_onboarding_requires_privacy_policy(users_client, supabase_db):
 
 
 def test_update_sends_only_the_given_fields(users_client, supabase_db):
-    row = {**PROFILE_ROW, "last_name": "Morgan-Lee"}
+    row = {**PROFILE_ROW, "username": "alex_m"}
     supabase_db.handler = lambda request: httpx.Response(200, json=[row])
+    response = users_client.patch("/api/v1/users/me", json={"username": "alex_m"})
+    assert response.status_code == 200
+    assert response.json()["username"] == "alex_m"
+
+    [request] = supabase_db.requests
+    assert request.method == "PATCH"
+    assert dict(request.url.params) == {"id": f"eq.{USER_ID}", "select": request.url.params["select"]}
+    assert json.loads(request.content) == {"username": "alex_m"}
+
+
+# Changing the name: identity verification checks the ID against it.
+
+
+def name_db(supabase_db, *, verified=False, latest_status=None, updated=True):
+    """Supabase for a name change: the current profile, the latest verification, the update."""
+    current = {
+        "first_name": "Alex",
+        "last_name": "Morgan",
+        "verified_at": "2026-11-20T00:00:00+00:00" if verified else None,
+    }
+    latest = [] if latest_status is None else [{"status": latest_status}]
+
+    def handler(request):
+        table = request.url.path.rsplit("/", 1)[-1]
+        if request.method == "GET" and table == "users":
+            return httpx.Response(200, json=[current])
+        if request.method == "GET" and table == "identity_verifications":
+            return httpx.Response(200, json=latest)
+        if request.method == "PATCH":
+            body = json.loads(request.content)
+            return httpx.Response(200, json=[{**PROFILE_ROW, **body}] if updated else [])
+        raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+    supabase_db.handler = handler
+
+
+def patches(supabase_db):
+    return [request for request in supabase_db.requests if request.method == "PATCH"]
+
+
+@pytest.mark.parametrize("latest_status", [None, "declined", "expired", "abandoned"])
+def test_update_changes_the_name_before_verification(users_client, supabase_db, latest_status):
+    # A user declined for a name mismatch can correct their name and verify again.
+    name_db(supabase_db, latest_status=latest_status)
     response = users_client.patch("/api/v1/users/me", json={"last_name": "  Morgan-Lee  "})
     assert response.status_code == 200
     assert response.json()["last_name"] == "Morgan-Lee"
 
-    request = supabase_db.requests[0]
-    assert request.method == "PATCH"
+    [request] = patches(supabase_db)
     assert request.url.params["id"] == f"eq.{USER_ID}"
+    # Checked again in the update, in case verification finished meanwhile.
+    assert request.url.params["verified_at"] == "is.null"
     assert json.loads(request.content) == {"last_name": "Morgan-Lee"}
+
+
+def test_update_cannot_change_the_name_once_verified(users_client, supabase_db):
+    name_db(supabase_db, verified=True)
+    response = users_client.patch("/api/v1/users/me", json={"first_name": "Sam"})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "name_locked"
+    assert patches(supabase_db) == []
+
+
+@pytest.mark.parametrize(
+    "latest_status", ["not_started", "in_progress", "in_review", "awaiting_user", "resubmitted"]
+)
+def test_update_cannot_change_the_name_during_verification(
+    users_client, supabase_db, latest_status
+):
+    name_db(supabase_db, latest_status=latest_status)
+    response = users_client.patch(
+        "/api/v1/users/me", json={"first_name": "Sam", "username": "sam"}
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "name_locked"
+    assert patches(supabase_db) == []
+
+
+def test_update_with_the_same_name_is_allowed_once_verified(users_client, supabase_db):
+    # A form that sends every field, unchanged, still works.
+    name_db(supabase_db, verified=True)
+    response = users_client.patch(
+        "/api/v1/users/me",
+        json={"first_name": "Alex", "last_name": "Morgan", "username": "alex_m"},
+    )
+    assert response.status_code == 200
+    [request] = patches(supabase_db)
+    assert "verified_at" not in request.url.params
+
+
+def test_update_cannot_change_the_name_if_verified_meanwhile(users_client, supabase_db):
+    # Unverified when checked, verified by the time of the update.
+    name_db(supabase_db, updated=False)
+    response = users_client.patch("/api/v1/users/me", json={"first_name": "Sam"})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "name_locked"
 
 
 def test_update_can_remove_onboarding_answers(users_client, supabase_db):
