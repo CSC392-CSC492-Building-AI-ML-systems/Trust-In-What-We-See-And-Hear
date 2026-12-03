@@ -184,12 +184,15 @@ the frontend at the new backend port. A frontend you start on its own reads the 
 ## Demo with the hosted Supabase and the real pipeline
 
 You need running Docker with Compose 2.25 or newer, Node.js 22.13 or newer,
-Python 3.9 or newer (`py` on Windows, `python3` elsewhere), and the OpenSSH
+Python 3.9 or newer (`py` on Windows, `python3` elsewhere) or uv, and the OpenSSH
 client (`ssh` and `ssh-keygen`) on PATH. Get the team's RunPod API key with
 permission to rent and terminate pods. Copy `.env.hosted.example` to
 the gitignored root `.env.hosted` and fill in the hosted project's URL and keys.
 In the hosted project's Auth settings, allow the redirect URL
 `http://localhost:3000/**`.
+
+Without Python or uv, the command offers to install uv, which brings its own
+Python (`--yes` installs it without asking).
 
 From the repository root:
 

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import signal
 import subprocess
 import sys
@@ -25,7 +26,19 @@ HOSTED_KEYS = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY"
 COMPOSE = ["docker", "compose", "--project-name", "tiwwsah-hosted", "--env-file", ".env.hosted",
            "-f", "compose.yaml", "-f", "compose.hosted.yaml"]
 SERVICES = ("frontend", "backend")
-POD_CMD = ("py" if os.name == "nt" else "python3") + " voice-pipeline/dev/pod.py"
+def pod_command(executable: str = sys.executable, windows: bool = os.name == "nt") -> str:
+    """How to run pod.py with this interpreter: `npm run demo` may have used one that uv provided,
+    with no `py` or `python3`. On Windows it is for PowerShell, the usual shell: any unusual
+    character means single quotes (nothing expands inside them; a quote is doubled) and `&`."""
+    if not windows:
+        return f"{shlex.quote(executable)} voice-pipeline/dev/pod.py"
+    if re.fullmatch(r"[\w:\\./-]+", executable):
+        return f"{executable} voice-pipeline/dev/pod.py"
+    quoted = executable.replace("'", "''")
+    return f"& '{quoted}' voice-pipeline/dev/pod.py"
+
+
+POD_CMD = pod_command()
 TUNNEL_LOST = "The backend tunnel closed. The pod can no longer reach the backend. Start the demo again."
 
 
@@ -313,7 +326,7 @@ class Demo:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     pod.add_rental_options(parser)
-    parser.add_argument("--yes", action="store_true", help="rent the pod without asking first")
+    parser.add_argument("--yes", action="store_true", help="do not ask before renting the pod (or installing uv, when needed)")
     return parser.parse_args(argv)
 
 

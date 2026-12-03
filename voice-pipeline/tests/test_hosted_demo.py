@@ -364,3 +364,14 @@ def test_reports_unconfirmed_termination_and_finishes_cleanup(session, hosted, m
     assert "pod.py stop" in output and "https://www.console.runpod.io/pods" in output
     assert output.splitlines()[-1] == "Hosted demo cleanup finished with errors. See above."
     assert session.events[-2:] == ["stop tunnel process", STOP_SERVICES]
+
+
+@pytest.mark.parametrize(("executable", "windows", "command"), [
+    (r"C:\Python312\python.exe", True, r"C:\Python312\python.exe voice-pipeline/dev/pod.py"),
+    (r"C:\Users\A B\uv\python.exe", True, r"& 'C:\Users\A B\uv\python.exe' voice-pipeline/dev/pod.py"),
+    (r"C:\Users\O'Connor\$HOME&\python.exe", True,
+     r"& 'C:\Users\O''Connor\$HOME&\python.exe' voice-pipeline/dev/pod.py"),
+    ("/opt/my py/bin/python3", False, "'/opt/my py/bin/python3' voice-pipeline/dev/pod.py"),
+])
+def test_the_recovery_command_runs_the_same_python(hosted, executable, windows, command):
+    assert hosted.pod_command(executable, windows) == command
