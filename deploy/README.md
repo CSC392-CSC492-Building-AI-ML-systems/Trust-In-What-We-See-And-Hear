@@ -159,17 +159,27 @@ rest of the app until they have. So Didit is required, not optional.
 
 Open the Vercel address. The quickest check needs one account:
 
-1. Sign up, confirm the email, and finish onboarding.
-2. Verify your identity when the app asks. With a Sandbox key, choose **Approved** on Didit's
-   page.
-3. Under **Scenarios**, create a scenario if there are none.
-4. Under **New Simulation**, pick the test friend ("River"), who needs no consent or voice, choose
+1. **Sign up**, then open the link in the confirmation email. It brings you back to the sign-in
+   page: sign in.
+2. **Onboarding**: accept the privacy policy, then answer the onboarding questions.
+3. **Identity verification**: the app sends you to it next, and won't let you into the rest of the
+   app until it's approved. Follow Didit's steps; with a Sandbox key, choose **Approved** when
+   Didit asks for a result. Back in the app, the page checks the result; once it shows you're
+   verified, press **Continue to dashboard**. ("In review" or "Declined" keeps you on the
+   verification page.)
+4. Under **Scenarios**, create a scenario if there are none.
+5. Under **New Simulation**, pick the test friend ("River"), who needs no consent or voice, choose
    the scenario and start the call. Allow the microphone when the browser asks.
 
-The Vercel address is now the link to share. A call from a real friend's voice needs both people
-signed up, verified and friends, a voice sample from the friend (recorded on their profile page,
-from the account card in the sidebar), and the friend's consent (requested under **New
-Simulation**, accepted under **Friends**).
+The Vercel address is now the link to share. A call from a real friend's voice also needs:
+
+1. A second account that has done steps 1 to 3, and the two of you friends (under **Friends**).
+2. A voice sample from the friend: on their **profile page** (their name on the account card at
+   the bottom of the sidebar, or **Add your profile voice** on the dashboard), record and upload it.
+   The recorder accepts 10 to 60 seconds, but the backend counts only speech, with silences
+   trimmed, and needs at least 10 seconds of it, so record 20 to 30 seconds of steady talking.
+3. The friend's consent: under **New Simulation → Request consent**, press **Request** beside the
+   friend; they accept it under **Friends**. Each consent covers one call.
 
 ### What the mock does
 
