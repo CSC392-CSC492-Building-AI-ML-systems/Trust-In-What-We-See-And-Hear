@@ -135,6 +135,7 @@ rest of the app until they have. So Didit is required, not optional.
    | `PIPELINE_BACKEND_SECRET` | The value `openssl` printed |
    | `PIPELINE_WS_URL` | Leave empty (deploys the mock) |
    | `DIDIT_API_KEY`, `DIDIT_WORKFLOW_ID` | From step 2 |
+   | `ADMIN_USER_IDS` | Optional. Who can list user reports: a JSON list of Supabase user IDs, e.g. `["<uuid>"]`. Set it here, because each deploy replaces every setting |
 
    `deploy/.env` holds secrets. Git ignores it; don't share it.
 

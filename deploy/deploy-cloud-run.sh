@@ -44,6 +44,13 @@ done
 APP_URL=${APP_URL%/}
 case "$APP_URL" in https://*) ;; *) fail "APP_URL must start with https://" ;; esac
 
+# The backend won't start unless this is a JSON list, so check it before deploying anything.
+ADMIN_USER_IDS=${ADMIN_USER_IDS:-[]}
+UUID='"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"'
+ID_LIST="^\\[ *($UUID( *, *$UUID)*)? *\\]\$"
+[[ "$ADMIN_USER_IDS" =~ $ID_LIST ]] ||
+  fail 'ADMIN_USER_IDS must be a JSON list of user IDs, e.g. ["<uuid>","<uuid>"]'
+
 command -v gcloud >/dev/null || fail "gcloud is not installed (https://cloud.google.com/sdk/docs/install)"
 docker info >/dev/null 2>&1 || fail "Docker is not running"
 
@@ -108,6 +115,7 @@ docker push "$API_IMAGE"
   yaml SUPABASE_URL "$SUPABASE_URL"
   yaml SUPABASE_PUBLISHABLE_KEY "$SUPABASE_PUBLISHABLE_KEY"
   yaml SUPABASE_SECRET_KEY "$SUPABASE_SECRET_KEY"
+  yaml ADMIN_USER_IDS "$ADMIN_USER_IDS"
   yaml PIPELINE_WS_URL "$PIPELINE_WS_URL"
   yaml PIPELINE_BACKEND_SECRET "$PIPELINE_BACKEND_SECRET"
   yaml IDENTITY_VERIFICATION_RETURN_URL "$APP_URL/verify-identity"
