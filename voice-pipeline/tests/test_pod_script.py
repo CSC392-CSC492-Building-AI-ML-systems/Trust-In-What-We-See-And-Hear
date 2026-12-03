@@ -131,6 +131,20 @@ def test_start_does_not_make_a_second_pod(capsys, monkeypatch, tmp_path):
     assert "already running" in capsys.readouterr().out
 
 
+def test_start_says_when_the_running_pod_has_another_engine(capsys, monkeypatch, tmp_path):
+    # A teammate's pod is handed out as is, so say which voice it uses.
+    running = {"id": "old1", "name": "voice-pipeline-test-sam", "status": "STARTING",
+               "env": {"TTS_ENGINE": "ming"}}
+    api = FakeAPI(pods=[running])
+    monkeypatch.setattr(api, "pod", lambda pod_id: running)
+    (tmp_path / "v.wav").write_bytes(b"RIFF....WAVE")
+    pod.cmd_start(api, start_args(engine="drama", voice=str(tmp_path / "v.wav")))
+    out = capsys.readouterr().out
+    assert api.created == []
+    assert "voice engine ming" in out
+    assert "It runs ming, not drama." in out
+
+
 class Stop(Exception):
     pass
 

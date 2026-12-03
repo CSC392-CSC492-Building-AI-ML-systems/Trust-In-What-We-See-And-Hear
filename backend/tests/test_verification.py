@@ -67,7 +67,12 @@ def didit(application):
 
 
 def profile(verified=False):
-    return {"id": str(ME), "verified_at": "2026-11-20T00:00:00+00:00" if verified else None}
+    return {
+        "id": str(ME),
+        "verified_at": "2026-11-20T00:00:00+00:00" if verified else None,
+        "first_name": "Alex",
+        "last_name": "Morgan",
+    }
 
 
 def verification(status="not_started", id=VERIFICATION_ID):
@@ -133,6 +138,8 @@ def test_start_creates_a_session_and_returns_its_page(db_client, db, didit):
         "workflow_id": WORKFLOW_ID,
         "vendor_data": str(ME),
         "callback": RETURN_URL,
+        # Didit declines the session if the name on the ID doesn't match.
+        "expected_details": {"first_name": "Alex", "last_name": "Morgan"},
     }
     assert body(db.sent("POST", "identity_verifications")[0]) == {
         "user_id": str(ME),

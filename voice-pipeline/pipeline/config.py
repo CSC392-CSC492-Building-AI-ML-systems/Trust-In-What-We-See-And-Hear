@@ -19,7 +19,8 @@ class Settings:
     # Calls at once. The GPU does one job at a time, so more means slower replies.
     max_calls: int = 2
     # If the client never sends `played`, listen again this long after the
-    # turn's audio would have finished.
+    # turn's audio would have finished. It also covers the player's start
+    # delay and its pauses between chunks (0.15 s each, PROTOCOL.md).
     played_grace_seconds: float = 1.0
     # Messages of the conversation the LLM sees (the rest stays in memory).
     history_messages: int = 20

@@ -89,6 +89,13 @@ file (24 kHz, mono, 16-bit) as base64 in the `audio` field. Decode each with
 piece; it can be an empty string when one sentence is split over several
 pieces.
 
+A piece with `text` starts a new chunk of the reply, and each chunk ends on
+a sentence. Chunks are voiced separately with little silence at their ends,
+so when one is ready before the previous one finishes playing, leave a short
+pause before it (the app and `dev/call.html` use 0.15 s). Without it the
+sentences run together. Play pieces with empty `text` straight after the
+previous one.
+
 ## Turn-taking
 
 1. After `answered`, the server sends turn 1 (the caller's opening).

@@ -6,8 +6,11 @@ document, the selfie and the details on them (name, date of birth, document numb
 Didit; the backend never reads, stores or logs them. `users.verified_at` only records that a
 session passed.
 
-Nothing requires verification yet. Which features need a verified user (for example consenting to
-your voice being used) is still to be decided.
+The backend does send Didit the name on the user's profile, and Didit declines the session if the
+name on the ID doesn't match it ([Name check](#name-check)).
+
+The frontend requires it: after onboarding, unverified users are kept on `/verify-identity` until
+they pass. The backend's own routes don't check it yet.
 
 The frontend's side (pages, polling, error handling) is in
 [frontend/tiwwsah_webapp/docs/identity-verification.md](../../../../frontend/tiwwsah_webapp/docs/identity-verification.md).
@@ -32,6 +35,30 @@ Statuses are Didit's, in snake case: `not_started`, `in_progress`, `in_review`, 
 - **Unsettled** (all others): the backend asks Didit for the status whenever it reads the session.
 - `kyc_expired` is listed because it is one of Didit's statuses, but the backend cannot see it
   yet: an approved session is settled, so it is never checked again. See the webhook plan.
+
+## Name check
+
+Each session is created with `expected_details` set to the profile's `first_name` and
+`last_name` (the names given at sign-up). Didit compares them with the name it reads from the ID
+using a fuzzy match. Below its match threshold, it raises the warning
+`FULL_NAME_MISMATCH_WITH_PROVIDED`, which the workflow is set to **decline**
+(step 3 of [Setting up Didit](#setting-up-didit)). The user sees the declined state and can try
+again ([Create Session](https://docs.didit.me/sessions-api/create-session),
+[warnings](https://docs.didit.me/core-technology/id-verification/warnings-id-verification)).
+
+So that the checked name stays the user's name, `PATCH /api/v1/users/me` refuses to change
+`first_name` or `last_name` with `409 name_locked`:
+
+- once the user is verified;
+- while a verification session is unsettled (Didit reuses an unfinished session, which carries the
+  name it was created with).
+
+After a `declined`, `expired` or `abandoned` session the name can change, so a user declined for a
+typo can correct it and verify again. Sending the current name unchanged is always allowed.
+
+Not covered by Didit's docs: how strict the fuzzy match is, and how it treats middle names,
+accents or names in a different order. A person whose ID has a middle name or a longer form of
+their first name may be declined; check these cases in Sandbox before relying on them.
 
 ## How a session goes
 
@@ -115,7 +142,14 @@ waiting for a read; the polling path stays as a fallback.
 2. Create an API key with Custom access: Sessions read and write, Decisions read, nothing else
    (no media). Leave **Only approved sessions** off: the backend must see unfinished, in-review and
    declined sessions. Optionally limit it to the Basic KYC workflow.
-3. Copy into `backend/.env`:
+3. In the Basic KYC workflow's settings, set the action for **expected details mismatch**
+   warnings (which include `FULL_NAME_MISMATCH_WITH_PROVIDED`) to **Decline**. Didit's default is
+   **Review**, which leaves the user waiting on a person at Didit to look at it. Save or publish
+   the workflow. Do this in each environment you use (Sandbox and Live have separate workflows).
+   Didit's docs say the action is set "per workflow, and per node in graph workflows" in the
+   console, and that the name match threshold can be changed there too, but don't name the exact
+   screen.
+4. Copy into `backend/.env`:
    - `DIDIT_API_KEY`: the key.
    - `DIDIT_WORKFLOW_ID`: the Basic KYC workflow's ID.
    - `IDENTITY_VERIFICATION_RETURN_URL`: the frontend page users come back to, e.g.
@@ -134,5 +168,12 @@ Didit answers `403`. The API URL is the same; nothing in the code changes.
   plan's monthly credit, then by card.
 
 Use Sandbox for development and Live only on the deployed backend.
+
+To see a name mismatch declined in Sandbox, the
+[Sandbox docs](https://docs.didit.me/integration/sandbox-testing) say every Sandbox session reads
+the same made-up ID (GUSTAVO MATSUMOTO, unless the workflow picks another sample document), and
+any other expected name raises the mismatch warning. So a normal account should be declined in
+Sandbox, and an account signed up as Gustavo Matsumoto approved. Check this once after step 3:
+part of that page suggests Sandbox may instead copy the expected name onto its document.
 
 AI-assisted documentation (written with Claude Code), cited per the CSC398 AI policy.
