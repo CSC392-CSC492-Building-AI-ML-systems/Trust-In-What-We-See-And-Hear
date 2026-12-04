@@ -808,7 +808,8 @@ fieldset.onboarding-field { min-width: 0; margin: 0; padding: 0; border: 0; }
   flex-shrink: inherit;
   width: 200px;
   color: #ffffff;
-  background-color: #4f27ee;
+  background: #4f27ee;
+  box-shadow: 0 10px 22px rgba(79,53,245,.22);
 }
 
 .voice_training_section{
@@ -837,6 +838,7 @@ fieldset.onboarding-field { min-width: 0; margin: 0; padding: 0; border: 0; }
   border-radius: 20px;
   color: #ffffff;
   background-color: #4f27ee;
+  box-shadow: 0 10px 22px rgba(79,53,245,.22);
 }
 .voice-status-row { display: flex; margin-top: 8px; padding-bottom: 14px; align-items: center; justify-content: center; gap: 9px; }.voice-status-row p { margin: 0; }.voice-delete-inline { display: inline-flex; min-height: 27px; padding: 0 9px; align-items: center; gap: 5px; border: 1px solid #efb8c1; border-radius: 7px; color: #a5263d; background: #fff4f6; font-size: 9px; font-weight: 750; }.voice-delete-inline:hover { border-color: #d88493; background: #ffe8ec; }.voice-delete-inline:disabled { cursor: wait; opacity: .6; }.voice-delete-inline svg { width: 12px; height: 12px; }
 
