@@ -1,8 +1,6 @@
 "use client";
-import { UserRound } from "lucide-react";
 import {useState, useEffect} from "react";
 import {apiFetch} from "../../../lib/api-fetch";
-import {apiFromData} from "../../../lib/api-fromdata";
 import VoiceRecorder from "./voiceTraining";
 import {OnboardingForm} from "./editOnboarding";
 
@@ -42,7 +40,12 @@ export default function ProfilePage() {
         else {return(<span>Unverified</span>);}
     }
 
-    useEffect(() => { loadUser(); }, []);
+    useEffect(() => {
+        const loadTimer = window.setTimeout(() => {
+            void loadUser();
+        }, 0);
+        return () => window.clearTimeout(loadTimer);
+    }, []);
 
     function updateProfile() {
         return (
@@ -165,7 +168,7 @@ export default function ProfilePage() {
           <header className="page-header">
               <div>
                   <h1>Profile</h1>
-                  <p>Control how you're identified by others and review your verification status</p>
+                  <p>Control how you&apos;re identified by others and review your verification status</p>
                   <br />
               </div>
           </header>

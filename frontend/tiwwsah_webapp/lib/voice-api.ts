@@ -65,3 +65,18 @@ export async function uploadVoiceSample(audioBlob: Blob, scriptId: string, owner
 export async function getVoice() {
     return readVoiceResponse<VoiceResponse>(await apiFetch(VOICE_URL, "GET"));
 }
+
+export async function deleteVoice() {
+    const response = await apiFetch(VOICE_URL, "DELETE");
+    if (response.ok) return { data: null } as VoiceResult<null>;
+
+    const body = await response.json().catch(() => null);
+    const detail = body?.detail;
+    return {
+        error: {
+            status: response.status,
+            code: typeof detail?.code === "string" ? detail.code : undefined,
+            message: typeof detail?.message === "string" ? detail.message : undefined,
+        },
+    } as VoiceResult<null>;
+}

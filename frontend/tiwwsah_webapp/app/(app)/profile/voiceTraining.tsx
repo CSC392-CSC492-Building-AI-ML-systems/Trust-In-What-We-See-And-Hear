@@ -2,7 +2,8 @@
 // AI-assisted changes (written with Claude Code), cited per the CSC398 AI policy.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getVoice, issueVoiceScript, uploadVoiceSample, type VoiceScript } from "../../../lib/voice-api";
+import { LoaderCircle, Trash2 } from "lucide-react";
+import { deleteVoice, getVoice, issueVoiceScript, uploadVoiceSample, type VoiceScript } from "../../../lib/voice-api";
 
 type RecordingStatus =
     | "idle"
@@ -82,25 +83,25 @@ function uploadErrorMessage(status: number, code: string | undefined) {
     }
 }
 
-async function getVoiceStatus() {
+async function getVoiceStatus(): Promise<{ message: string; hasVoice: boolean }> {
     const { data: voice, error } = await getVoice();
     if (error) {
         if (error.status === 404 && error.code === "voice_not_found") {
-            return "No voice recorded yet";
+            return { message: "No voice recorded yet", hasVoice: false };
         }
         throw new Error("Unable to load voice status");
     }
 
     switch (voice.status) {
         case "ready":
-            return "Your voice is ready";
+            return { message: "Your voice is ready", hasVoice: true };
         case "failed":
-            return voice.error_message || "Your voice recording could not be processed. Please record again.";
+            return { message: voice.error_message || "Your voice recording could not be processed. Please record again.", hasVoice: true };
         case "uploaded":
         case "training":
-            return "Your voice is pending";
+            return { message: "Your voice is pending", hasVoice: true };
         default:
-            return "Your voice status is currently unavailable.";
+            return { message: "Your voice status is currently unavailable.", hasVoice: true };
     }
 }
 
@@ -119,6 +120,8 @@ export default function VoiceRecorder() {
     const [retryUpload, setRetryUpload] = useState(false);
     const [recordingRejected, setRecordingRejected] = useState(false);
     const [voiceStatus, setVoiceStatus] = useState("Checking your voice status...");
+    const [hasStoredVoice, setHasStoredVoice] = useState(false);
+    const [isDeletingVoice, setIsDeletingVoice] = useState(false);
 
     const recorderRef = useRef<MediaRecorder | null>(null);
     const streamRef = useRef<MediaStream | null>(null);
@@ -159,10 +162,14 @@ export default function VoiceRecorder() {
 
     const refreshVoiceStatus = useCallback(async () => {
         const request = ++statusRequestRef.current;
-        const message = await getVoiceStatus().catch(() => "Could not check your voice status. Please try again later.");
+        const result = await getVoiceStatus().catch(() => ({
+            message: "Could not check your voice status. Please try again later.",
+            hasVoice: false,
+        }));
 
         if (mountedRef.current && statusRequestRef.current === request) {
-            setVoiceStatus(message);
+            setVoiceStatus(result.message);
+            setHasStoredVoice(result.hasVoice);
         }
     }, []);
 
@@ -404,6 +411,7 @@ export default function VoiceRecorder() {
 
             if (!error) {
                 uploaded = true;
+                setHasStoredVoice(true);
                 return;
             }
 
@@ -433,6 +441,28 @@ export default function VoiceRecorder() {
         }
     }
 
+    async function removeStoredVoice() {
+        if (isDeletingVoice || !window.confirm("Permanently remove your stored voice recording? This cannot be undone.")) return;
+        setIsDeletingVoice(true);
+        setError("");
+        try {
+            const { error: deleteError } = await deleteVoice();
+            if (deleteError) {
+                setError(deleteError.message ?? (deleteError.code === "voice_changed"
+                    ? "Your voice changed during deletion. Please try again."
+                    : "Unable to remove your stored voice right now."));
+                return;
+            }
+            setHasStoredVoice(false);
+            setVoiceStatus("No voice recorded yet");
+            setScript(null);
+        } catch {
+            setError("Unable to remove your stored voice right now.");
+        } finally {
+            setIsDeletingVoice(false);
+        }
+    }
+
     // -------------------------------------
     // UI
     // -------------------------------------
@@ -444,7 +474,13 @@ export default function VoiceRecorder() {
                 <h2 className="text-2xl font-bold text-gray-900">
                     Voice Recording
                 </h2>
-                <p role="status" className="mt-2 text-sm text-gray-500">{voiceStatus}</p>
+                <div className="voice-status-row">
+                    <p role="status" className="mt-2 text-sm text-gray-500">{voiceStatus}</p>
+                    {hasStoredVoice && <button className="voice-delete-inline" type="button" onClick={() => void removeStoredVoice()} disabled={isDeletingVoice}>
+                        {isDeletingVoice ? <LoaderCircle className="spin" aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
+                        {isDeletingVoice ? "Removing…" : "Remove"}
+                    </button>}
+                </div>
             </div>
 
             <div>

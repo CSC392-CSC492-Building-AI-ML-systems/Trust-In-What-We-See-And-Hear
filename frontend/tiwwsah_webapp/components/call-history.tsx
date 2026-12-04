@@ -47,6 +47,10 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
+function formatScore(score: number | null) {
+  return score === null ? "—" : `${score}/100`;
+}
+
 function OutcomeIcon({ outcome }: { outcome: CallOutcome | null }) {
   if (outcome === "recognized_scam") return <CheckCircle2 aria-hidden="true" />;
   if (outcome === "inconclusive" || outcome === null) return <AlertTriangle aria-hidden="true" />;
@@ -128,7 +132,7 @@ export function CallHistory() {
         return <button type="button" className={`history-row ${selectedId === call.id ? "history-row-selected" : ""}`} key={call.id} onClick={() => setSelectedId(call.id)}>
           <span className={`history-outcome-icon ${outcomeClass}`}><OutcomeIcon outcome={call.outcome} /></span>
           <span className="history-row-main"><strong>{call.scenario_title}</strong><small>{call.persona_name} · {formatDate(call.created_at)}</small></span>
-          <span className="history-row-result"><strong>{call.score ?? "—"}</strong><small>score</small></span>
+          <span className="history-row-result"><strong>{formatScore(call.score)}</strong><small>score</small></span>
           <span className={`history-outcome ${outcomeClass}`}>{call.outcome ? OUTCOME_LABELS[call.outcome] : STATUS_LABELS[call.status]}</span>
           <ChevronRight aria-hidden="true" />
         </button>;
@@ -138,7 +142,7 @@ export function CallHistory() {
         {isLoadingDetail ? <div className="history-detail-placeholder"><LoaderCircle className="spin" aria-hidden="true" /><h2>Loading feedback…</h2></div> : selectedCall && summary ? <>
           <div className="history-detail-heading">
             <div><p className="eyebrow">Call feedback</p><h2>{selectedCall.scenario_title}</h2><span>{formatDate(selectedCall.ended_at ?? selectedCall.created_at)} · {formatCallDuration(summary.duration_seconds ?? 0)}</span><span className="history-detail-caller"><UserRound aria-hidden="true" />Caller: <strong>{selectedCall.persona_name}</strong></span></div>
-            <div className={`history-score outcome-${summary.outcome}`}><strong>{summary.score ?? "—"}</strong><small>Score</small></div>
+            <div className={`history-score outcome-${summary.outcome}`}><strong>{formatScore(summary.score)}</strong><small>Score</small></div>
           </div>
           <p className="history-summary">{summary.summary}</p>
           <div className="history-feedback-grid">

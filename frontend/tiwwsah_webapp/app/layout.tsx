@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SafeCall",
+  title: "ScamAI",
   description: "Practice recognizing scams in a safe, educational simulation.",
 };
 
